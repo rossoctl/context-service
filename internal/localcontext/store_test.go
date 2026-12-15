@@ -240,3 +240,16 @@ func writeFixture(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestClaudeProjectKeyMatchesClaudeCode(t *testing.T) {
+	cases := map[string]string{
+		"/Users/me/projects/agent-notes":       "-Users-me-projects-agent-notes",
+		"/Users/me/src/github.com/org/my_repo": "-Users-me-src-github-com-org-my-repo",
+		"/home/me/work dir/v1.2":               "-home-me-work-dir-v1-2",
+	}
+	for path, want := range cases {
+		if got := ClaudeProjectKey(path); got != want {
+			t.Errorf("ClaudeProjectKey(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
