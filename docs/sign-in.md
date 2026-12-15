@@ -24,7 +24,8 @@ Other commands now authenticate as you:
 contextctl ctx list
 ```
 
-Sign out to delete the cached tokens:
+Sign out to revoke the refresh token at the issuer (when it has a revocation endpoint) and delete
+the cached tokens:
 
 ```sh
 contextctl logout
@@ -59,6 +60,9 @@ Providers differ in how they issue the audience and a refresh token:
   (`~/Library/Application Support` on macOS, `$XDG_CONFIG_HOME` or `~/.config` on Linux). The file
   is readable only by you.
 - Each request sends the access token as `Authorization: Bearer`.
+- The sign-in is for the `CS_URL` you signed in with. Requests to any other URL are sent without
+  it, so switch services by running `contextctl login` with the new `CS_URL`.
+- The token is never sent over plain `http://` except to `localhost` or a loopback address.
 - An expired access token is refreshed with the cached refresh token. When the refresh token has
   also expired, commands ask you to run `contextctl login` again.
 - `CS_TOKEN`, when set, is used instead of the cache. Unset it to use your sign-in. It is sent as
