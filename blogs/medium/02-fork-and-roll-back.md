@@ -6,16 +6,17 @@
 
 In the last post, Claude added a search command to `agent-notes`, and Context Service captured each response as a revision. Now you want Claude to try something risky: move the notes index from a JSON file to SQLite.
 
-With code, you'd make a branch. This post does the same for the agent's context. You fork it, let Claude try SQLite in the fork, keep working in the original, and throw the fork away if it fails.
+With code, you'd make a branch. This post does the same for the agent's context. You fork it, let Claude try SQLite in the fork, keep working in the original, and decide later what to keep.
 
 ## Name the version that works
 
-A revision ID is hard to remember. A snapshot is a named, read-only copy of one revision. Take one now, while search works:
+A revision ID is hard to remember. A snapshot is a named, read-only copy of one revision. Commit the search work, then take one now:
 
 ```console
 $ cd ~/projects/agent-notes
+$ git commit -qam "search"
 $ contextctl ctx snapshot create agent-notes search-works
-search-works  ready · 4a80ebbeee20 · 470 B
+search-works  ready · 41535d78444c · 429.1 KiB
 ```
 
 ## Fork it
@@ -32,9 +33,9 @@ Then fork the context. A clone is a new, writable context that starts from a sna
 $ contextctl ctx snapshot clone agent-notes@search-works notes-sqlite
 notes-sqlite  ready · state · filesystem
 └── path  /Users/you/.contexts/notes-sqlite
-    └── revision  4a80ebbeee20
-    └── source  agent-notes@4a80ebbeee20 · snapshot-clone
-    └── Claude  1 sessions · 470 B
+    └── revision  41535d78444c
+    └── source  agent-notes@41535d78444c · snapshot-clone
+    └── Claude  1 sessions · 429.1 KiB
 ```
 
 The `source` line records where the fork came from.
@@ -63,9 +64,10 @@ Each copy captures into its own context:
 
 ```console
 $ contextctl ctx revisions notes-sqlite
-REVISIONS (2)
-709b3ac74469  capture · claude · 2026-12-15T18:31:42Z · current
-4a80ebbeee20  clone · contextctl · 2026-12-15T18:29:05Z
+REVISIONS (3)
+3bdfcf5f0ff6  capture · claude · 2026-12-15T20:30:46Z · current
+714b7756108b  capture · claude · 2026-12-15T20:30:46Z
+41535d78444c  clone · contextctl · 2026-12-15T20:29:36Z
 ```
 
 ## Compare the forks
@@ -76,34 +78,39 @@ v1 has no diff command, but contexts are plain files. With the `thread` function
 $ diff -U10 --label agent-notes --label notes-sqlite <(thread agent-notes) <(thread notes-sqlite)
 --- agent-notes
 +++ notes-sqlite
-@@ -1,6 +1,6 @@
- user: Add a search command to the notes CLI. Match titles and bodies, case-insensitive.
- assistant: I added notes search. It matches titles and bodies, case-insensitive, and prints the file for each match. Tests pass.
- user: Print the matching line number too.
- assistant: Search now prints file:line for each match. I added a test for it.
+@@ -15,30 +15,24 @@
+...
+ The changes are still uncommitted on `main`.
 -user: Add tags to notes.
--assistant: Notes now take --tag, and search can filter by tag. Tests pass.
+-assistant: Now tests.
+-assistant: Notes can now have tags. All 11 tests pass, 6 of them new for tags.
 +user: Move the notes index to SQLite.
-+assistant: The index is in SQLite now and search is faster, but notes with emoji in the title break the importer. 4 tests fail.
++assistant: Status: the storage layer is now on SQLite. I'm tightening connection handling and making the JSON migration safe if it fails partway, then I'll update the tests.
++assistant: Now the tests: point them at a temp DB, and keep them away from the real `~/.agent-notes/index.json`. I'm also adding migration and atomicity tests.
++assistant: Notes are now stored in SQLite instead of the JSON file. All 9 tests pass: the 5 existing ones, with only their setup changed, plus 4 new ones. The commands (`add`, `list`, `import`, `search`) and their output are unchanged.
+...
++- **Search still runs in Python, not in SQL.** SQLite's built-in case-insensitive matching only handles English letters, so "CAFÉ" wouldn't find "Café".
+...
 ```
 
-The two share their history up to the snapshot, then go separate ways. The fork says emoji titles break and four tests fail.
+Trimmed from a real run. The two share their history up to the snapshot, then go separate ways. In the original, Claude added tags. In the fork, it moved storage to SQLite, added a one-time migration from the old JSON file, and kept search in Python on purpose.
 
 ## Shelve the fork
 
-SQLite isn't worth it yet. Detach the fork and remove its worktree:
+The SQLite version works, but it changes where your notes live and migrates them on the first run. Claude itself suggested a review before merging. Shelve it for now. Commit the code on its branch, detach the fork, and remove the worktree:
 
 ```console
+$ git -C ../agent-notes-sqlite commit -qam "Move the notes index to SQLite"
 $ contextctl ctx detach notes-sqlite --harness claude --project ~/projects/agent-notes-sqlite
 Detached notes-sqlite from Claude in /Users/you/projects/agent-notes-sqlite
 $ cd ~/projects/agent-notes && git worktree remove --force ../agent-notes-sqlite
 ```
 
-`--force` is needed because `attach` left a `.claude/settings.local.json` behind, and Claude's SQLite edits are uncommitted. Commit them on the `sqlite` branch first if you want to keep the code.
+`--force` is needed because `attach` left a `.claude/settings.local.json` behind.
 
-The code is gone, but keep the `notes-sqlite` context. It's small, and it's the only record of why SQLite failed. Post 4 turns it into memory. The original context never saw the SQLite attempt.
+Keep the `notes-sqlite` context. The branch has the code, but the context has the reasoning: why search stays in Python, how the migration works, and what was never checked. The original context never saw any of it. Post 4 turns it into memory.
 
-If it had worked, you'd merge the code branch as usual and keep working in `notes-sqlite`. To delete a local context for good, remove its folder: `contextctl ctx delete` only deletes cluster contexts.
+When you're ready to merge, check out the branch again, restore the fork's session there, and keep working in `notes-sqlite`. To delete a local context for good, remove its folder: `contextctl ctx delete` only deletes cluster contexts.
 
 ## Didn't fork first? Roll back
 
@@ -114,8 +121,8 @@ $ contextctl ctx snapshot restore agent-notes search-works
 Preserved current state as protected snapshot before-restore-20261215t182356.012493000z
 agent-notes  ready · state · filesystem
 └── path  /Users/you/.contexts/agent-notes
-    └── revision  4a80ebbeee20
-    └── Claude  1 sessions · 470 B
+    └── revision  41535d78444c
+    └── Claude  1 sessions · 429.1 KiB
     └── attached to Claude  /Users/you/projects/agent-notes
 ```
 

@@ -14,7 +14,7 @@ Most people never look at it, and it has no history. Overwrite it, switch laptop
 
 Every post in the series follows one small project, `agent-notes`, a command-line notes app. Use any project of your own if you like. The commands are the same.
 
-In this post you'll ask Claude to add a search command. In the next one, Claude tries to move the notes index to SQLite and goes off track.
+In this post you'll ask Claude to add a search command. In the next one, Claude moves the notes index to SQLite in a fork, while the original keeps going.
 
 ## What you need
 
@@ -59,12 +59,14 @@ You don't run anything else. Each finished response is captured.
 
 ```console
 $ contextctl ctx revisions agent-notes
-REVISIONS (2)
-4a80ebbeee20  capture · claude · 2026-12-15T18:23:11Z · current
-be07a2d46b7c  capture · claude · 2026-12-15T18:23:10Z
+REVISIONS (4)
+41535d78444c  capture · claude · 2026-12-15T20:29:34Z · current
+99a45c8bc38f  capture · claude · 2026-12-15T20:29:34Z
+4205b2894dce  capture · claude · 2026-12-15T20:28:57Z
+384104fa9ae4  capture · claude · 2026-12-15T20:28:57Z
 ```
 
-One revision per finished response. The columns are the operation, who ran it, and the time in UTC.
+Claude Code calls the hook when a response finishes and again when a session ends, and each call that finds something new records a revision. This run used one `claude -p` session per prompt, so each prompt shows up twice. The columns are the operation, who ran it, and the time in UTC.
 
 The ID is a hash of the captured files, so the same content always gets the same ID. If a response changes nothing, no new revision appears.
 
@@ -74,7 +76,7 @@ A context is plain files:
 
 ```console
 $ find ~/.contexts/agent-notes -name '*.jsonl'
-/Users/you/.contexts/agent-notes/harnesses/claude/project/5b8e2c71-3a0f-4d96-8e14-7c9a1f2d6b30.jsonl
+/Users/you/.contexts/agent-notes/harnesses/claude/project/a0501164-b13d-49a5-9948-7b80e599a433.jsonl
 ```
 
 That's a copy of Claude's session file. Each line is one event: your prompt, a tool call, a tool result, or Claude's reply. This small function prints just the conversation:
@@ -83,12 +85,18 @@ That's a copy of Claude's session file. Each line is one event: your prompt, a t
 $ thread() { jq -r 'select(.type == "user" or .type == "assistant") | .type + ": " + (.message.content | if type == "string" then . else (.[0].text // empty) end)' ~/.contexts/$1/harnesses/claude/project/*.jsonl; }
 $ thread agent-notes
 user: Add a search command to the notes CLI. Match titles and bodies, case-insensitive.
-assistant: I added notes search. It matches titles and bodies, case-insensitive, and prints the file for each match. Tests pass.
+assistant: I added `notes search <query>`. It looks in each note's title and body and ignores case. All 4 tests pass, including 2 new ones for search.
+...
+- **Case matching**: it uses Python's `casefold()`, so accented letters like "CAFÉ" match "Café" (tested), and "STRASSE" should match "Straße".
+...
 user: Print the matching line number too.
-assistant: Search now prints file:line for each match. I added a test for it.
+assistant: Search results now show line numbers, with one row per matching line, like `grep`. All 5 tests pass.
+...
 ```
 
-The tool calls are in the file too, along with every file Claude read and every command it ran. The function skips them to keep the output short. Try `jq . FILE | less` to see everything.
+That's from a real run, trimmed. Claude's replies are longer than this.
+
+The tool calls are in the file too, along with every file Claude read and every command it ran. The function skips them. Those make up most of the file: this two-prompt session is already about 430 KiB. Try `jq . FILE | less` to see everything.
 
 ## What v1 doesn't do yet
 
