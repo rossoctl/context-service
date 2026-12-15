@@ -28,6 +28,15 @@ Sandboxes, and Moca never mounts the Context PVC.
 
 - Only Moca holds `CS_CONTROL_PLANE_TOKEN`. Store it in the `context-service-control-plane` Secret.
 - The client receives a capability, not the service token or PVC name.
+- The capability token is an ES256 JWT (`iss` `context-service`, `aud` `context-service-upload`,
+  `sub` `upload:<id>`, five-minute `exp`). A gateway can check it against
+  `GET /.well-known/jwks.json` before the request reaches Context Service, which still checks the
+  token against the capability it issued.
+- Store the signing key, a P-256 private key in PEM, in Secret `context-service-upload-signing` (key
+  `key.pem`) so the JWKS stays the same across restarts:
+  `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.pem`. Without it,
+  Context Service generates a key at startup, and a gateway that cached the old JWKS rejects new
+  tokens until it refreshes.
 - A capability is bound to one Context and its PVC UID, so a recreated PVC invalidates it.
 - A capability succeeds once and expires after five minutes. A failed attempt can retry until it
   expires. Concurrent redemption is rejected. Grant revocation does not cancel an issued capability.

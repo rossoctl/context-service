@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,11 +50,26 @@ func main() {
 		log.Fatal(err)
 	}
 
+	var signingKey *ecdsa.PrivateKey
+	path := os.Getenv("CS_UPLOAD_SIGNING_KEY_FILE")
+	data, err := os.ReadFile(path)
+	switch {
+	case path == "" || errors.Is(err, fs.ErrNotExist):
+		log.Print("no upload signing key file: upload tokens use a key generated at startup")
+	case err != nil:
+		log.Fatal(err)
+	default:
+		if signingKey, err = api.ParseUploadSigningKey(data); err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	addr := envOr("CS_LISTEN_ADDR", ":8080")
 	server := &http.Server{
 		Addr: addr,
 		Handler: api.NewHandler(manager, api.Options{
 			ControlPlaneToken: os.Getenv("CS_CONTROL_PLANE_TOKEN"),
+			UploadSigningKey:  signingKey,
 		}),
 		ReadHeaderTimeout: api.ReadHeaderTimeout,
 	}

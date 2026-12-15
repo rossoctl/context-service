@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,10 +26,14 @@ type handler struct {
 		storageclass.Manager
 	}
 	uploads *uploadCapabilities
+	signer  *uploadSigner
 }
 
 type Options struct {
 	ControlPlaneToken string
+	// UploadSigningKey signs upload tokens (ES256). Nil means a key generated at
+	// startup, which a gateway caching the JWKS will not know after a restart.
+	UploadSigningKey *ecdsa.PrivateKey
 }
 
 func NewHandler(manager interface {
@@ -39,9 +44,14 @@ func NewHandler(manager interface {
 	if len(options) > 0 {
 		configured = options[0]
 	}
-	h := &handler{manager: manager, uploads: newUploadCapabilities(strings.TrimSpace(configured.ControlPlaneToken))}
+	signer, err := newUploadSigner(configured.UploadSigningKey)
+	if err != nil {
+		panic(fmt.Sprintf("create upload signing key: %v", err))
+	}
+	h := &handler{manager: manager, uploads: newUploadCapabilities(strings.TrimSpace(configured.ControlPlaneToken)), signer: signer}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
+	mux.HandleFunc("GET /.well-known/jwks.json", h.uploadJWKS)
 	mux.HandleFunc("POST /v1/contexts", h.createContext)
 	mux.HandleFunc("POST /internal/v1/contexts", h.createTrustedContext)
 	mux.HandleFunc("DELETE /internal/v1/namespaces/{namespace}/contexts/{name}", h.deleteTrustedContext)
