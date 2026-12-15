@@ -41,7 +41,8 @@ files unchanged.
 Options:
 
 - `--session ID` (memory only, repeatable): use only the named sessions. The ID is the transcript
-  file name without its extension; for Claude, the session's `subagents/` files are included.
+  file name without its extension: the Claude session ID (its `subagents/` files are included), or
+  the session ID that Codex, OpenCode, or Pi capture stored the file under.
 - `--raw`: send captured files unchanged, including tool output and thinking.
 - `--max-input BYTES` (default 2097152, 2 MiB): the most text that is sent, measured after
   normalization. Raising it does not split the work; everything still goes in one generator call.
@@ -69,8 +70,9 @@ options:
   --max-input BYTES to raise the limit; all input is still sent in one generator call (9.7 MiB is roughly 2536959 tokens), which can exceed the model's context window
 ```
 
-The input mode (`normalized` or `raw`), the selected sessions, and the limit are recorded in the
-derivation parameters and in the revision history.
+The input mode (`normalized/v1` or `raw`), the selected sessions, and the limit are recorded in the
+derivation parameters and in the revision history. The version changes when the normalization rules
+change, so a memory made with older rules is not reported as current.
 
 ## On-disk contract
 

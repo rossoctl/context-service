@@ -286,7 +286,7 @@ func deriveKnowledge(args []string) error {
 		}
 	}
 	sort.Strings(generatorNames)
-	parameters := map[string]string{"agent": *agent, "maxInputBytes": fmt.Sprint(*maxInput), "input": inputMode(*raw)}
+	parameters := map[string]string{"agent": *agent, "maxInputBytes": fmt.Sprint(*maxInput), "input": localcontext.GenerationInputParameter(inputMode(*raw))}
 	if *model != "" {
 		parameters["model"] = *model
 	}
@@ -392,7 +392,7 @@ func inputMode(raw bool) string {
 }
 
 func generationParameters(agent, model string, maxInput int64, source localcontext.GenerationSource) map[string]string {
-	parameters := map[string]string{"agent": agent, "maxInputBytes": fmt.Sprint(maxInput), "input": source.InputMode}
+	parameters := map[string]string{"agent": agent, "maxInputBytes": fmt.Sprint(maxInput), "input": localcontext.GenerationInputParameter(source.InputMode)}
 	if model != "" {
 		parameters["model"] = model
 	}
@@ -403,8 +403,8 @@ func generationParameters(agent, model string, maxInput int64, source localconte
 }
 
 // sameInputSelection reports whether an existing derivation used the same
-// input mode and sessions. Derivations made before input modes existed used
-// raw input.
+// input mode, normalizer version, and sessions. Derivations made before input
+// modes existed used raw input.
 func sameInputSelection(existing, current map[string]string) bool {
 	mode := existing["input"]
 	if mode == "" {

@@ -96,10 +96,31 @@ func TestDeriveMemoryNormalizesInputAndExplainsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parameters := derived.Derivation.Parameters; parameters["input"] != "normalized" || parameters["sessions"] != "abc" {
+	if parameters := derived.Derivation.Parameters; parameters["input"] != "normalized/v1" || parameters["sessions"] != "abc" {
 		t.Fatalf("parameters = %v", parameters)
 	}
 	if err := deriveMemory([]string{"session", "--name", "memory", "--session", "abc", "--raw", "--max-input", "4000000"}); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("a different input mode should not reuse the existing memory: %v", err)
+	}
+}
+
+func TestSameInputSelectionRequiresMatchingNormalizerVersion(t *testing.T) {
+	current := map[string]string{"input": "normalized/v1"}
+	for _, test := range []struct {
+		existing map[string]string
+		want     bool
+	}{
+		{map[string]string{"input": "normalized/v1"}, true},
+		{map[string]string{"input": "normalized"}, false},
+		{map[string]string{"input": "normalized/v0"}, false},
+		{map[string]string{}, false},
+		{map[string]string{"input": "normalized/v1", "sessions": "abc"}, false},
+	} {
+		if got := sameInputSelection(test.existing, current); got != test.want {
+			t.Errorf("sameInputSelection(%v) = %v, want %v", test.existing, got, test.want)
+		}
+	}
+	if !sameInputSelection(map[string]string{}, map[string]string{"input": "raw"}) {
+		t.Error("a derivation without an input mode should match raw input")
 	}
 }

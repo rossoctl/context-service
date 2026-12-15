@@ -16,7 +16,20 @@ import (
 const (
 	GenerationInputNormalized = "normalized"
 	GenerationInputRaw        = "raw"
+	// NormalizerVersion identifies the normalization rules. Bump it when the
+	// rules change what is sent, so derivations made with older rules are not
+	// treated as current.
+	NormalizerVersion = "v1"
 )
+
+// GenerationInputParameter is the provenance value for an input mode, such
+// as "normalized/v1" or "raw".
+func GenerationInputParameter(mode string) string {
+	if mode == GenerationInputNormalized {
+		return mode + "/" + NormalizerVersion
+	}
+	return mode
+}
 
 const (
 	// toolExcerptBytes is the head and tail kept from each tool call input,

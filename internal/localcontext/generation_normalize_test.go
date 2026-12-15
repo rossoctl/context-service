@@ -255,3 +255,55 @@ func TestTruncateMiddleKeepsUTF8Valid(t *testing.T) {
 		t.Fatalf("short = %q", short)
 	}
 }
+
+func TestGenerationSessionIDLayouts(t *testing.T) {
+	for relative, want := range map[string]string{
+		"harnesses/claude/project/abc.jsonl":                          "abc",
+		"harnesses/claude/project/abc/subagents/agent-1.jsonl":        "abc",
+		"harnesses/claude/project/abc/tool-results/r1.txt":            "abc",
+		"harnesses/codex/sessions/0198-uuid.jsonl":                    "0198-uuid",
+		"harnesses/codex/sessions/2026/12/15/rollout-0198-uuid.jsonl": "rollout-0198-uuid",
+		"harnesses/opencode/sessions/ses_1.json":                      "ses_1",
+		"harnesses/claude/settings.json":                              "",
+	} {
+		if got := generationSessionID(relative); got != want {
+			t.Errorf("generationSessionID(%s) = %q, want %q", relative, got, want)
+		}
+	}
+}
+
+func TestSessionSelectionMatchesCapturedCodexSession(t *testing.T) {
+	root := t.TempDir()
+	store := New(filepath.Join(root, "contexts"))
+	if _, err := store.Create("state", "state"); err != nil {
+		t.Fatal(err)
+	}
+	// Codex writes dated rollout files; capture stores them by session ID.
+	rollout := filepath.Join(root, "codex", "sessions", "2026", "12", "15", "rollout-2026-12-15T10-00-00-0198abcd.jsonl")
+	line := jsonLine(t, map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "codex session text"}}}})
+	writeContextFile(t, filepath.Dir(rollout), filepath.Base(rollout), []byte(line))
+	other := filepath.Join(root, "codex", "other.jsonl")
+	writeContextFile(t, filepath.Dir(other), filepath.Base(other), []byte(strings.Replace(line, "codex session text", "other session", 1)))
+	if _, _, err := store.CaptureSessionFile("state", codexHarness, root, "0198abcd", rollout); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CaptureSessionFile("state", codexHarness, root, "other", other); err != nil {
+		t.Fatal(err)
+	}
+	source, err := store.StateForGeneration("state", GenerationOptions{Sessions: []string{"0198abcd"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(source.Content, "[user] codex session text") || strings.Contains(source.Content, "other session") {
+		t.Fatalf("content = %s", source.Content)
+	}
+}
+
+func TestGenerationInputParameterIsVersioned(t *testing.T) {
+	if got := GenerationInputParameter(GenerationInputNormalized); got != "normalized/"+NormalizerVersion {
+		t.Fatalf("normalized parameter = %q", got)
+	}
+	if got := GenerationInputParameter(GenerationInputRaw); got != "raw" {
+		t.Fatalf("raw parameter = %q", got)
+	}
+}

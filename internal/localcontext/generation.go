@@ -215,14 +215,19 @@ func (s *Store) contextForGeneration(name string, options GenerationOptions, all
 	}, nil
 }
 
-// generationSessionID returns the session a harness file belongs to: the
-// first path element under harnesses/HARNESS/{project,sessions}/ without its
-// extension. Claude keeps subagent and tool-result files in a directory named
-// after the session.
+// generationSessionID returns the session a harness file belongs to. Claude
+// stores harnesses/claude/project/ID.jsonl with subagent and tool-result files
+// under harnesses/claude/project/ID/. Other harnesses store files under
+// harnesses/HARNESS/sessions/, where the file name without its extension is
+// the session ID, however deeply the file is nested.
 func generationSessionID(relative string) string {
 	parts := strings.Split(relative, "/")
 	if len(parts) < 4 {
 		return ""
+	}
+	if parts[2] == "sessions" {
+		name := parts[len(parts)-1]
+		return strings.TrimSuffix(name, path.Ext(name))
 	}
 	element := parts[3]
 	if len(parts) == 4 {
