@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const testServiceURL = "https://context-service.example.com"
+
 // fakeOIDC is an issuer with discovery, device authorization, and a scripted token endpoint.
 type fakeOIDC struct {
 	*httptest.Server
@@ -26,6 +28,9 @@ type fakeOIDC struct {
 
 	deviceForm   map[string]string
 	audienceSent bool
+
+	revoked      []string
+	revokeStatus int
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
@@ -37,6 +42,7 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 			"issuer":                        fake.URL,
 			"device_authorization_endpoint": fake.URL + "/device",
 			"token_endpoint":                fake.URL + "/token",
+			"revocation_endpoint":           fake.URL + "/revoke",
 		})
 	})
 	mux.HandleFunc("/device", func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +63,15 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 			"expires_in":                600,
 			"interval":                  5,
 		})
+	})
+	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.revoked = append(fake.revoked, r.Form.Get("token")+"|"+r.Form.Get("token_type_hint")+"|"+r.Form.Get("client_id"))
+		if fake.revokeStatus != 0 {
+			w.WriteHeader(fake.revokeStatus)
+		}
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -317,7 +332,7 @@ func TestCachedTokenValidWithoutNetwork(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := cachedToken(context.Background())
+	token, err := cachedToken(context.Background(), testServiceURL)
 	if err != nil || token != "still-good" {
 		t.Fatalf("token = %q, err = %v", token, err)
 	}
@@ -325,7 +340,7 @@ func TestCachedTokenValidWithoutNetwork(t *testing.T) {
 
 func TestCachedTokenNotSignedIn(t *testing.T) {
 	useTestConfigDir(t)
-	token, err := cachedToken(context.Background())
+	token, err := cachedToken(context.Background(), testServiceURL)
 	if err != nil || token != "" {
 		t.Fatalf("token = %q, err = %v", token, err)
 	}
@@ -341,7 +356,7 @@ func TestCachedTokenRefreshesWhenExpired(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := cachedToken(context.Background())
+	token, err := cachedToken(context.Background(), testServiceURL)
 	if err != nil || token != "fresh" {
 		t.Fatalf("token = %q, err = %v", token, err)
 	}
@@ -356,7 +371,7 @@ func TestCachedTokenRefreshesWhenExpired(t *testing.T) {
 		t.Fatalf("cache after refresh = %+v", cache)
 	}
 	// The refreshed token is now used without another refresh.
-	if token, _ := cachedToken(context.Background()); token != "fresh" || len(fake.refreshed) != 1 {
+	if token, _ := cachedToken(context.Background(), testServiceURL); token != "fresh" || len(fake.refreshed) != 1 {
 		t.Fatalf("second call token = %q, refreshes = %d", token, len(fake.refreshed))
 	}
 }
@@ -371,7 +386,7 @@ func TestCachedTokenRefreshFailureAsksToSignIn(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := cachedToken(context.Background())
+	_, err := cachedToken(context.Background(), testServiceURL)
 	if err == nil || !strings.Contains(err.Error(), "contextctl login") || strings.Contains(err.Error(), "refresh-1") {
 		t.Fatalf("error = %v", err)
 	}
@@ -420,5 +435,82 @@ func TestCommandsSendCachedTokenAndCSTokenOverrides(t *testing.T) {
 	})
 	if authorization != "Bearer "+envJWT || legacy != envJWT {
 		t.Fatalf("JWT CS_TOKEN: Authorization = %q, X-SH-Auth = %q", authorization, legacy)
+	}
+}
+
+func TestLoginBindsCacheToServiceURL(t *testing.T) {
+	useTestConfigDir(t)
+	fake := newFakeOIDC(t)
+	fake.replies = []map[string]any{{"access_token": "bound", "refresh_token": "r", "expires_in": 300}}
+	t.Setenv("CS_URL", testServiceURL+"/")
+	captureStdout(t, func() {
+		if err := run([]string{"login", "--issuer", fake.URL, "--no-browser"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cache, err := loadTokenCache()
+	if err != nil || cache.ServiceURL != testServiceURL {
+		t.Fatalf("cache service URL = %q, err = %v", cache.ServiceURL, err)
+	}
+	if token, err := cachedToken(context.Background(), testServiceURL+"/"); err != nil || token != "bound" {
+		t.Fatalf("same service: token = %q, err = %v", token, err)
+	}
+	if token, err := cachedToken(context.Background(), "https://other.example.com"); err != nil || token != "" {
+		t.Fatalf("other service: token = %q, err = %v", token, err)
+	}
+}
+
+func TestCachedTokenRefusesPlainHTTP(t *testing.T) {
+	useTestConfigDir(t)
+	if _, err := saveTokenCache(tokenCache{
+		Issuer: "http://127.0.0.1:1", ClientID: "contextctl",
+		AccessToken: "secret-access", Expiry: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for target, allowed := range map[string]bool{
+		"https://cs.example.com": true,
+		"http://localhost:8080":  true,
+		"http://127.0.0.1:8080":  true,
+		"http://[::1]:8080":      true,
+		"http://cs.example.com":  false,
+		"http://10.0.0.5:8080":   false,
+		"ftp://cs.example.com":   false,
+	} {
+		token, err := cachedToken(context.Background(), target)
+		if allowed && (err != nil || token != "secret-access") {
+			t.Errorf("%s: token = %q, err = %v", target, token, err)
+		}
+		if !allowed && (err == nil || token != "" || strings.Contains(err.Error(), "secret-access")) {
+			t.Errorf("%s: want refusal, token = %q, err = %v", target, token, err)
+		}
+	}
+}
+
+func TestLogoutRevokesRefreshToken(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		useTestConfigDir(t)
+		fake := newFakeOIDC(t)
+		fake.revokeStatus = status
+		if _, err := saveTokenCache(tokenCache{
+			Issuer: fake.URL, ClientID: "contextctl",
+			AccessToken: "a", RefreshToken: "refresh-1", Expiry: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		output := captureStdout(t, func() {
+			if err := run([]string{"logout"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if output != "Signed out.\n" {
+			t.Fatalf("status %d: logout output = %q", status, output)
+		}
+		if len(fake.revoked) != 1 || fake.revoked[0] != "refresh-1|refresh_token|contextctl" {
+			t.Fatalf("status %d: revocations = %v", status, fake.revoked)
+		}
+		if _, err := loadTokenCache(); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("status %d: cache still present: %v", status, err)
+		}
 	}
 }

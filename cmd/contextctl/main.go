@@ -96,7 +96,7 @@ func run(args []string) error {
 	}
 	baseURL := envOr("CS_URL", "http://localhost:8080")
 	c := client.New(baseURL, os.Getenv("CS_TOKEN"), &http.Client{Timeout: 30 * time.Second})
-	c.SetTokenSource(cachedToken)
+	c.SetTokenSource(cachedTokenFor(baseURL))
 	c.SetSubject(os.Getenv("CS_SUBJECT"))
 	switch args[0] {
 	case "health":
@@ -1856,8 +1856,8 @@ Options:
 
 Sign in with the OAuth 2.0 device flow. contextctl shows a URL and code, opens your browser,
 and waits for you to approve. The access and refresh tokens are cached in your user config
-directory, readable only by you. Other commands send the cached token and refresh it when it
-expires. CS_TOKEN, when set, is used instead of the cache.
+directory, readable only by you, for the current CS_URL. Other commands send the cached token
+only to that URL and refresh it when it expires. CS_TOKEN, when set, is used instead of the cache.
 
 Options:
   --issuer URL          OIDC issuer URL (default CS_OIDC_ISSUER)
@@ -1871,7 +1871,7 @@ Example:
   contextctl login
 `)
 	case "logout":
-		fmt.Print("Usage: contextctl logout\n\nDelete the cached sign-in.\n")
+		fmt.Print("Usage: contextctl logout\n\nRevoke the refresh token at the issuer and delete the cached sign-in.\n")
 	default:
 		fmt.Printf("Unknown command %q.\n\n%s", args[0], help)
 	}

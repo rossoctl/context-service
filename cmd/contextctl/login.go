@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,6 +47,7 @@ var (
 type tokenCache struct {
 	Issuer       string    `json:"issuer"`
 	ClientID     string    `json:"clientId"`
+	ServiceURL   string    `json:"serviceUrl,omitempty"` // CS_URL at sign-in; the token is sent only there
 	AccessToken  string    `json:"accessToken"`
 	RefreshToken string    `json:"refreshToken,omitempty"`
 	Expiry       time.Time `json:"expiry"`
@@ -54,6 +56,7 @@ type tokenCache struct {
 type oidcDiscovery struct {
 	Issuer                      string `json:"issuer"`
 	DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
+	RevocationEndpoint          string `json:"revocation_endpoint"`
 	TokenEndpoint               string `json:"token_endpoint"`
 }
 
@@ -99,6 +102,7 @@ func loginCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	cache.ServiceURL = normalizeServiceURL(envOr("CS_URL", "http://localhost:8080"))
 	path, err := saveTokenCache(cache)
 	if err != nil {
 		return err
@@ -122,6 +126,11 @@ func logoutCommand(args []string) error {
 	path, err := tokenCachePath()
 	if err != nil {
 		return err
+	}
+	if cache, err := loadTokenCache(); err == nil && cache.RefreshToken != "" {
+		if err := revokeToken(context.Background(), cache); err != nil {
+			fmt.Fprintf(os.Stderr, "contextctl: could not revoke the sign-in at %s: %v\n", cache.Issuer, err)
+		}
 	}
 	if err := os.Remove(path); errors.Is(err, os.ErrNotExist) {
 		fmt.Println("Not signed in.")
@@ -227,15 +236,28 @@ func deviceLogin(ctx context.Context, prompt io.Writer, options deviceLoginOptio
 	}
 }
 
-// cachedToken returns the signed-in access token, refreshing and re-saving it when it has expired.
-// It returns "" when nobody is signed in.
-func cachedToken(ctx context.Context) (string, error) {
+// cachedTokenFor returns a token source for requests to serviceURL.
+func cachedTokenFor(serviceURL string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) { return cachedToken(ctx, serviceURL) }
+}
+
+// cachedToken returns the signed-in access token for serviceURL, refreshing and re-saving it when
+// it has expired. It returns "" when nobody is signed in or the sign-in is for another service, so
+// the token is never sent elsewhere. It refuses plain HTTP except to a loopback host.
+func cachedToken(ctx context.Context, serviceURL string) (string, error) {
 	cache, err := loadTokenCache()
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
+	}
+	target := normalizeServiceURL(serviceURL)
+	if cache.ServiceURL != "" && cache.ServiceURL != target {
+		return "", nil
+	}
+	if !secureServiceURL(target) {
+		return "", fmt.Errorf("refusing to send the sign-in token over plain HTTP to %s; use https", target)
 	}
 	if now().Add(tokenExpirySkew).Before(cache.Expiry) {
 		return cache.AccessToken, nil
@@ -274,6 +296,58 @@ func refreshToken(ctx context.Context, cache tokenCache) (tokenCache, error) {
 		return tokenCache{}, fmt.Errorf("token endpoint returned HTTP %d without an access token", status)
 	}
 	return newTokenCache(cache.Issuer, cache.ClientID, token, cache.RefreshToken), nil
+}
+
+// revokeToken revokes the refresh token (RFC 7009) when the issuer has a revocation endpoint.
+func revokeToken(ctx context.Context, cache tokenCache) error {
+	discovery, err := discoverOIDC(ctx, cache.Issuer)
+	if err != nil {
+		return err
+	}
+	if discovery.RevocationEndpoint == "" {
+		return nil
+	}
+	var reply tokenResponse
+	status, err := postForm(ctx, discovery.RevocationEndpoint, url.Values{
+		"token":           {cache.RefreshToken},
+		"token_type_hint": {"refresh_token"},
+		"client_id":       {cache.ClientID},
+	}, &reply)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		if reply.Error != "" {
+			return oauthError("revocation failed", reply)
+		}
+		return fmt.Errorf("revocation endpoint returned HTTP %d", status)
+	}
+	return nil
+}
+
+func normalizeServiceURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+// secureServiceURL reports whether a bearer token may be sent to raw: https, or http to loopback.
+func secureServiceURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch parsed.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := parsed.Hostname()
+		if host == "localhost" {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	default:
+		return false
+	}
 }
 
 func newTokenCache(issuer, clientID string, token tokenResponse, previousRefresh string) tokenCache {
@@ -334,7 +408,8 @@ func postForm(ctx context.Context, endpoint string, form url.Values, output any)
 		return 0, err
 	}
 	defer response.Body.Close()
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(output); err != nil && response.StatusCode == http.StatusOK {
+	err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(output)
+	if err != nil && !errors.Is(err, io.EOF) && response.StatusCode == http.StatusOK {
 		return response.StatusCode, fmt.Errorf("decode %s reply: %w", endpoint, err)
 	}
 	return response.StatusCode, nil
