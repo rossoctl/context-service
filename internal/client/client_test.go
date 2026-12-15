@@ -176,3 +176,35 @@ func TestClientSendsContextSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClientSendsToken(t *testing.T) {
+	var authorization, legacy string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization, legacy = r.Header.Get("Authorization"), r.Header.Get("X-SH-Auth")
+	}))
+	defer server.Close()
+
+	if err := New(server.URL, "static", nil).Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if authorization != "Bearer static" || legacy != "static" {
+		t.Fatalf("static token headers = %q, %q", authorization, legacy)
+	}
+
+	c := New(server.URL, "", nil)
+	c.SetTokenSource(func(context.Context) (string, error) { return "cached", nil })
+	if err := c.Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if authorization != "Bearer cached" {
+		t.Fatalf("token source header = %q", authorization)
+	}
+
+	c = New(server.URL, "", nil)
+	if err := c.Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if authorization != "" || legacy != "" {
+		t.Fatalf("anonymous request sent auth headers %q, %q", authorization, legacy)
+	}
+}

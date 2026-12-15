@@ -37,6 +37,8 @@ Commands:
   status                Show Context Service and Kubernetes resources
   storage-class COMMAND Discover Kubernetes storage classes (alias: sc)
   context COMMAND       Create, list, show, or delete named contexts (alias: ctx)
+  login                 Sign in with your identity provider
+  logout                Remove the cached sign-in
   version               Show the contextctl version
   help [command]        Show help
 
@@ -48,7 +50,9 @@ Quick start:
 
 Environment:
   CS_URL                 Service URL (default http://localhost:8080)
-  CS_TOKEN               Gateway token for public access
+  CS_TOKEN               Gateway token for public access (overrides "contextctl login")
+  CS_OIDC_ISSUER         OIDC issuer URL for login
+  CS_OIDC_CLIENT_ID      OIDC client ID for login (default contextctl)
   CS_SUBJECT             Authenticated identity as kind:name (default user:anonymous)
   CS_NAMESPACE           Default context namespace (default context-service)
   CS_STORAGE_CLASS       Default storage class for create
@@ -82,8 +86,15 @@ func run(args []string) error {
 		fmt.Printf("contextctl %s\n", version)
 		return nil
 	}
+	switch args[0] {
+	case "login":
+		return loginCommand(args[1:])
+	case "logout":
+		return logoutCommand(args[1:])
+	}
 	baseURL := envOr("CS_URL", "http://localhost:8080")
 	c := client.New(baseURL, os.Getenv("CS_TOKEN"), &http.Client{Timeout: 30 * time.Second})
+	c.SetTokenSource(cachedToken)
 	c.SetSubject(os.Getenv("CS_SUBJECT"))
 	switch args[0] {
 	case "health":
@@ -1828,6 +1839,26 @@ Options:
 		fmt.Print("Usage: contextctl health\n")
 	case "status":
 		fmt.Print("Usage: contextctl status [--namespace NAME] [--json]\n")
+	case "login":
+		fmt.Print(`Usage: contextctl login [options]
+
+Sign in with the OAuth 2.0 device flow. contextctl shows a URL and code, opens your browser,
+and waits for you to approve. The access and refresh tokens are cached in your user config
+directory, readable only by you. Other commands send the cached token and refresh it when it
+expires. CS_TOKEN, when set, is used instead of the cache.
+
+Options:
+  --issuer URL          OIDC issuer URL (default CS_OIDC_ISSUER)
+  --client-id ID        OIDC public client ID (default CS_OIDC_CLIENT_ID or contextctl)
+  --scope SCOPES        Scopes to request (default openid)
+  --no-browser          Print the URL and code without opening a browser
+
+Example:
+  export CS_OIDC_ISSUER=https://idp.example.com/realms/team
+  contextctl login
+`)
+	case "logout":
+		fmt.Print("Usage: contextctl logout\n\nDelete the cached sign-in.\n")
 	default:
 		fmt.Printf("Unknown command %q.\n\n%s", args[0], help)
 	}

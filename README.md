@@ -86,7 +86,8 @@ claude
 Tell Claude `Remember that this project's codename is Juniper`, then exit. The session is captured
 automatically.
 
-With a remote Context Service configured, sync it to a PVC:
+With a remote Context Service configured, sync it to a PVC. If its gateway requires sign-in, run
+`contextctl login` first; see [Signing in](docs/sign-in.md).
 
 ```sh
 contextctl ctx create cloud-demo --type state
@@ -114,6 +115,7 @@ See the [complete local-to-PVC demo](demos/local/local-to-pvc/) for pull, restor
 - [Snapshots, clones, and retention](docs/context-lifecycle.md)
 - [Memory and knowledge](docs/derived-memory.md) and [query API](docs/context-query.md)
 - [Design and workflows](docs/design.md)
+- [Signing in](docs/sign-in.md)
 - [API reference](docs/api.md)
 - [Moca integration](docs/moca.md)
 - [Vision](VISION.md)

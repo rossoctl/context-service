@@ -101,4 +101,7 @@ set +a
 
 The local `.env` contains credentials and is ignored by Git. `.env.example` is safe to commit.
 
+If the gateway accepts OIDC tokens, set `CS_OIDC_ISSUER` instead of `CS_TOKEN` and run
+`contextctl login`. See [Signing in](sign-in.md).
+
 Run `contextctl help` or `contextctl help context` for all options and examples.

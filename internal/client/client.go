@@ -16,13 +16,20 @@ import (
 )
 
 type Client struct {
-	baseURL string
-	token   string
-	subject string
-	http    *http.Client
+	baseURL     string
+	token       string
+	tokenSource func(context.Context) (string, error)
+	subject     string
+	http        *http.Client
 }
 
 func (c *Client) SetSubject(subject string) { c.subject = strings.TrimSpace(subject) }
+
+// SetTokenSource supplies the token lazily on each request, for example from a sign-in cache that
+// refreshes expired tokens. It is used only when no static token was given to New.
+func (c *Client) SetTokenSource(source func(context.Context) (string, error)) {
+	c.tokenSource = source
+}
 
 func New(baseURL, token string, httpClient *http.Client) *Client {
 	if httpClient == nil {
@@ -201,8 +208,15 @@ func (c *Client) do(ctx context.Context, method, path string, input, output any)
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.token != "" {
-		req.Header.Set("X-SH-Auth", c.token)
+	token := c.token
+	if token == "" && c.tokenSource != nil {
+		if token, err = c.tokenSource(ctx); err != nil {
+			return err
+		}
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-SH-Auth", token)
 	}
 	if c.subject != "" {
 		req.Header.Set("X-Context-Subject", c.subject)
