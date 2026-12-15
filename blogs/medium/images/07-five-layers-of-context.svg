@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">Five layers of agent context</title>
+  <desc id="desc">Five context layers, each with its API type: execution (state), workspace, memory, knowledge, and artifacts. This is the context an agentic system uses, not the model context window.</desc>
+  <defs>
+    <filter id="shadow" x="-8%" y="-12%" width="116%" height="130%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.10"/></filter>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .title { font-weight: 700; font-size: 24px; fill: #0f172a; }
+      .sub { font-size: 14px; fill: #475569; }
+      .heading { font-weight: 700; font-size: 17px; fill: #0f172a; }
+      .type { font-size: 13px; fill: #475569; }
+      .body { font-size: 14px; fill: #334155; }
+    </style>
+  </defs>
+  <rect width="1200" height="320" rx="20" fill="#f8fafc"/>
+  <text x="600" y="42" text-anchor="middle" class="title">Five layers of agent context</text>
+  <text x="600" y="66" text-anchor="middle" class="sub">Not the model context window. The material an agent uses and leaves behind.</text>
+
+  <g>
+    <rect x="28" y="92" width="216" height="196" rx="16" fill="#ede9fe" stroke="#7c3aed" stroke-width="2" filter="url(#shadow)"/>
+    <text x="136" y="128" text-anchor="middle" class="heading">Execution</text>
+    <text x="136" y="150" text-anchor="middle" class="type">type: state</text>
+    <text x="136" y="186" text-anchor="middle" class="body">The live session:</text>
+    <text x="136" y="208" text-anchor="middle" class="body">prompts, tools,</text>
+    <text x="136" y="230" text-anchor="middle" class="body">and conversation.</text>
+  </g>
+  <g>
+    <rect x="260" y="92" width="216" height="196" rx="16" fill="#e0f2fe" stroke="#0284c7" stroke-width="2" filter="url(#shadow)"/>
+    <text x="368" y="128" text-anchor="middle" class="heading">Workspace</text>
+    <text x="368" y="150" text-anchor="middle" class="type">type: workspace</text>
+    <text x="368" y="186" text-anchor="middle" class="body">Where work happens:</text>
+    <text x="368" y="208" text-anchor="middle" class="body">repos, sandbox</text>
+    <text x="368" y="230" text-anchor="middle" class="body">files, and source.</text>
+  </g>
+  <g>
+    <rect x="492" y="92" width="216" height="196" rx="16" fill="#fef3c7" stroke="#d97706" stroke-width="2" filter="url(#shadow)"/>
+    <text x="600" y="128" text-anchor="middle" class="heading">Memory</text>
+    <text x="600" y="150" text-anchor="middle" class="type">type: memory</text>
+    <text x="600" y="186" text-anchor="middle" class="body">Experience kept</text>
+    <text x="600" y="208" text-anchor="middle" class="body">past one session:</text>
+    <text x="600" y="230" text-anchor="middle" class="body">decisions and notes.</text>
+  </g>
+  <g>
+    <rect x="724" y="92" width="216" height="196" rx="16" fill="#dcfce7" stroke="#16a34a" stroke-width="2" filter="url(#shadow)"/>
+    <text x="832" y="128" text-anchor="middle" class="heading">Knowledge</text>
+    <text x="832" y="150" text-anchor="middle" class="type">type: knowledge</text>
+    <text x="832" y="186" text-anchor="middle" class="body">What was learned,</text>
+    <text x="832" y="208" text-anchor="middle" class="body">distilled into a</text>
+    <text x="832" y="230" text-anchor="middle" class="body">searchable form.</text>
+  </g>
+  <g>
+    <rect x="956" y="92" width="216" height="196" rx="16" fill="#ffe4e6" stroke="#e11d48" stroke-width="2" filter="url(#shadow)"/>
+    <text x="1064" y="128" text-anchor="middle" class="heading">Artifacts</text>
+    <text x="1064" y="150" text-anchor="middle" class="type">type: artifacts</text>
+    <text x="1064" y="186" text-anchor="middle" class="body">Published outputs:</text>
+    <text x="1064" y="208" text-anchor="middle" class="body">patches, reports,</text>
+    <text x="1064" y="230" text-anchor="middle" class="body">immutable results.</text>
+  </g>
+</svg>
