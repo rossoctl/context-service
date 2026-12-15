@@ -172,9 +172,9 @@ ordered history without mounting the PVC. See [Context revisions and provenance]
 | `501` | `unsupported` | The storage backend cannot perform the requested lifecycle operation |
 | `500` | `internal_error` | Kubernetes or service failure |
 
-The service expects authentication at its ingress gateway. `contextctl` sends its token
-(`CS_TOKEN` or the cached [sign-in](sign-in.md)) as `Authorization: Bearer` and `X-SH-Auth`, and
-`CS_SUBJECT` as `X-Context-Subject`. A production gateway must strip untrusted subject headers
+The service expects authentication at its ingress gateway. `contextctl` sends `CS_TOKEN` as
+`X-SH-Auth` (and as `Authorization: Bearer` when it is a JWT), the cached [sign-in](sign-in.md)
+token as `Authorization: Bearer`, and `CS_SUBJECT` as `X-Context-Subject`. A production gateway must strip untrusted subject headers
 and inject the authenticated `kind:name` identity. See [Context access and consumers](context-access.md)
 for grants, Kubernetes service-account mapping, discovery, and safe deletion.
 

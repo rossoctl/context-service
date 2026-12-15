@@ -78,7 +78,8 @@ func loginCommand(args []string) error {
 	flags := flag.NewFlagSet("login", flag.ContinueOnError)
 	issuer := flags.String("issuer", os.Getenv("CS_OIDC_ISSUER"), "OIDC issuer URL")
 	clientID := flags.String("client-id", envOr("CS_OIDC_CLIENT_ID", defaultOIDCClientID), "OIDC public client ID")
-	scope := flags.String("scope", "openid", "OAuth scopes to request")
+	scope := flags.String("scope", envOr("CS_OIDC_SCOPE", "openid"), "OAuth scopes to request")
+	audience := flags.String("audience", os.Getenv("CS_OIDC_AUDIENCE"), "API audience to request (for providers such as Auth0)")
 	noBrowser := flags.Bool("no-browser", false, "print the sign-in URL without opening a browser")
 	flags.Usage = func() { showHelp([]string{"login"}) }
 	if err := flags.Parse(args); err != nil {
@@ -91,7 +92,10 @@ func loginCommand(args []string) error {
 	if strings.TrimSpace(*issuer) == "" {
 		return errors.New("an OIDC issuer is required; set CS_OIDC_ISSUER or pass --issuer")
 	}
-	cache, err := deviceLogin(context.Background(), os.Stderr, strings.TrimRight(*issuer, "/"), *clientID, *scope, !*noBrowser)
+	cache, err := deviceLogin(context.Background(), os.Stderr, deviceLoginOptions{
+		Issuer: strings.TrimRight(*issuer, "/"), ClientID: *clientID, Scope: *scope, Audience: *audience,
+		Browser: !*noBrowser,
+	})
 	if err != nil {
 		return err
 	}
@@ -129,9 +133,18 @@ func logoutCommand(args []string) error {
 	return nil
 }
 
+type deviceLoginOptions struct {
+	Issuer   string
+	ClientID string
+	Scope    string
+	Audience string // sent as the audience parameter, which Auth0 needs to issue a JWT access token
+	Browser  bool
+}
+
 // deviceLogin runs the OAuth 2.0 device authorization grant (RFC 8628). Prompts go to prompt;
 // tokens are never written there.
-func deviceLogin(ctx context.Context, prompt io.Writer, issuer, clientID, scope string, browser bool) (tokenCache, error) {
+func deviceLogin(ctx context.Context, prompt io.Writer, options deviceLoginOptions) (tokenCache, error) {
+	issuer, clientID := options.Issuer, options.ClientID
 	discovery, err := discoverOIDC(ctx, issuer)
 	if err != nil {
 		return tokenCache{}, err
@@ -140,8 +153,11 @@ func deviceLogin(ctx context.Context, prompt io.Writer, issuer, clientID, scope 
 		return tokenCache{}, fmt.Errorf("issuer %s does not support the device authorization grant", issuer)
 	}
 	form := url.Values{"client_id": {clientID}}
-	if scope != "" {
-		form.Set("scope", scope)
+	if options.Scope != "" {
+		form.Set("scope", options.Scope)
+	}
+	if options.Audience != "" {
+		form.Set("audience", options.Audience)
 	}
 	var device deviceAuthorization
 	status, err := postForm(ctx, discovery.DeviceAuthorizationEndpoint, form, &device)
@@ -156,7 +172,7 @@ func deviceLogin(ctx context.Context, prompt io.Writer, issuer, clientID, scope 
 	if device.VerificationURIComplete != "" {
 		fmt.Fprintf(prompt, "Or open %s\n", device.VerificationURIComplete)
 	}
-	if browser {
+	if options.Browser {
 		target := device.VerificationURIComplete
 		if target == "" {
 			target = device.VerificationURI

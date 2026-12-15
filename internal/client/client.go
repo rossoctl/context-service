@@ -208,15 +208,21 @@ func (c *Client) do(ctx context.Context, method, path string, input, output any)
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	token := c.token
-	if token == "" && c.tokenSource != nil {
-		if token, err = c.tokenSource(ctx); err != nil {
+	if c.token != "" {
+		// A static gateway token may not be a JWT; a gateway that validates Bearer JWTs would
+		// reject it, so it is sent as a Bearer token only when it looks like one.
+		req.Header.Set("X-SH-Auth", c.token)
+		if looksLikeJWT(c.token) {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+	} else if c.tokenSource != nil {
+		token, err := c.tokenSource(ctx)
+		if err != nil {
 			return err
 		}
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("X-SH-Auth", token)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 	if c.subject != "" {
 		req.Header.Set("X-Context-Subject", c.subject)
@@ -239,4 +245,18 @@ func (c *Client) do(ctx context.Context, method, path string, input, output any)
 		return json.NewDecoder(response.Body).Decode(output)
 	}
 	return nil
+}
+
+// looksLikeJWT reports whether token has the three base64url segments of a JWS compact token.
+func looksLikeJWT(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts[:2] {
+		if part == "" || strings.Trim(part, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return false
+		}
+	}
+	return true
 }

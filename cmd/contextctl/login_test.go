@@ -23,6 +23,9 @@ type fakeOIDC struct {
 	refreshed []string         // refresh tokens presented
 	refresh   map[string]any   // refresh grant reply
 	forms     []map[string]string
+
+	deviceForm   map[string]string
+	audienceSent bool
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
@@ -38,6 +41,10 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 	})
 	mux.HandleFunc("/device", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		fake.mu.Lock()
+		fake.deviceForm = map[string]string{"scope": r.Form.Get("scope"), "audience": r.Form.Get("audience")}
+		_, fake.audienceSent = r.Form["audience"]
+		fake.mu.Unlock()
 		if r.Form.Get("client_id") != "contextctl" {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
 			return
@@ -130,7 +137,7 @@ func TestDeviceLoginPollsUntilApproved(t *testing.T) {
 	}
 
 	var prompt bytes.Buffer
-	cache, err := deviceLogin(context.Background(), &prompt, fake.URL, "contextctl", "openid", true)
+	cache, err := deviceLogin(context.Background(), &prompt, deviceLoginOptions{Issuer: fake.URL, ClientID: "contextctl", Scope: "openid", Browser: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +173,35 @@ func TestDeviceLoginPollsUntilApproved(t *testing.T) {
 	}
 }
 
+func TestDeviceLoginSendsScopeAndAudience(t *testing.T) {
+	useTestConfigDir(t)
+	fake := newFakeOIDC(t)
+	fake.replies = []map[string]any{{"access_token": "a", "expires_in": 60}}
+	t.Setenv("CS_OIDC_AUDIENCE", "https://api.example.com")
+	t.Setenv("CS_OIDC_SCOPE", "openid offline_access")
+	captureStdout(t, func() {
+		if err := run([]string{"login", "--issuer", fake.URL, "--no-browser"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if fake.deviceForm["audience"] != "https://api.example.com" || fake.deviceForm["scope"] != "openid offline_access" {
+		t.Fatalf("device request = %v", fake.deviceForm)
+	}
+
+	fake.replies = []map[string]any{{"access_token": "a", "expires_in": 60}}
+	if _, err := deviceLogin(context.Background(), &bytes.Buffer{}, deviceLoginOptions{Issuer: fake.URL, ClientID: "contextctl", Scope: "openid"}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.audienceSent {
+		t.Fatal("audience sent when none was configured")
+	}
+}
+
 func TestDeviceLoginNoBrowser(t *testing.T) {
 	_, opened := useTestConfigDir(t)
 	fake := newFakeOIDC(t)
 	fake.replies = []map[string]any{{"access_token": "a", "expires_in": 60}}
-	if _, err := deviceLogin(context.Background(), &bytes.Buffer{}, fake.URL, "contextctl", "openid", false); err != nil {
+	if _, err := deviceLogin(context.Background(), &bytes.Buffer{}, deviceLoginOptions{Issuer: fake.URL, ClientID: "contextctl", Scope: "openid", Browser: false}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*opened) != 0 {
@@ -190,7 +221,7 @@ func TestDeviceLoginFailures(t *testing.T) {
 		useTestConfigDir(t)
 		fake := newFakeOIDC(t)
 		fake.replies = []map[string]any{{"error": "authorization_pending"}, test.reply}
-		_, err := deviceLogin(context.Background(), &bytes.Buffer{}, fake.URL, "contextctl", "openid", false)
+		_, err := deviceLogin(context.Background(), &bytes.Buffer{}, deviceLoginOptions{Issuer: fake.URL, ClientID: "contextctl", Scope: "openid", Browser: false})
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("%v: error = %v, want %q", test.reply, err, test.want)
 		}
@@ -200,7 +231,7 @@ func TestDeviceLoginFailures(t *testing.T) {
 func TestDeviceLoginRejectsUnknownClient(t *testing.T) {
 	useTestConfigDir(t)
 	fake := newFakeOIDC(t)
-	_, err := deviceLogin(context.Background(), &bytes.Buffer{}, fake.URL, "other", "openid", false)
+	_, err := deviceLogin(context.Background(), &bytes.Buffer{}, deviceLoginOptions{Issuer: fake.URL, ClientID: "other", Scope: "openid", Browser: false})
 	if err == nil || !strings.Contains(err.Error(), `client "other"`) {
 		t.Fatalf("error = %v", err)
 	}
@@ -354,9 +385,9 @@ func TestCommandsSendCachedTokenAndCSTokenOverrides(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var authorization string
+	var authorization, legacy string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authorization = r.Header.Get("Authorization")
+		authorization, legacy = r.Header.Get("Authorization"), r.Header.Get("X-SH-Auth")
 	}))
 	defer server.Close()
 	t.Setenv("CS_URL", server.URL)
@@ -366,8 +397,8 @@ func TestCommandsSendCachedTokenAndCSTokenOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if authorization != "Bearer cached-token" {
-		t.Fatalf("cached Authorization = %q", authorization)
+	if authorization != "Bearer cached-token" || legacy != "" {
+		t.Fatalf("cached: Authorization = %q, X-SH-Auth = %q", authorization, legacy)
 	}
 
 	t.Setenv("CS_TOKEN", "env-token")
@@ -376,7 +407,18 @@ func TestCommandsSendCachedTokenAndCSTokenOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if authorization != "Bearer env-token" {
-		t.Fatalf("CS_TOKEN Authorization = %q", authorization)
+	if authorization != "" || legacy != "env-token" {
+		t.Fatalf("plain CS_TOKEN: Authorization = %q, X-SH-Auth = %q", authorization, legacy)
+	}
+
+	envJWT := fakeJWT(map[string]any{"sub": "ada"})
+	t.Setenv("CS_TOKEN", envJWT)
+	captureStdout(t, func() {
+		if err := run([]string{"health"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if authorization != "Bearer "+envJWT || legacy != envJWT {
+		t.Fatalf("JWT CS_TOKEN: Authorization = %q, X-SH-Auth = %q", authorization, legacy)
 	}
 }

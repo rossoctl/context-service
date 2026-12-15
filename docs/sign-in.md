@@ -36,23 +36,32 @@ contextctl logout
 |---|---|---|---|
 | `--issuer` | `CS_OIDC_ISSUER` | none | OIDC issuer URL |
 | `--client-id` | `CS_OIDC_CLIENT_ID` | `contextctl` | Public client with the device grant enabled |
-| `--scope` | | `openid` | Scopes to request |
+| `--scope` | `CS_OIDC_SCOPE` | `openid` | Scopes to request |
+| `--audience` | `CS_OIDC_AUDIENCE` | none | API audience to request, for providers that need one |
 | `--no-browser` | | off | Print the URL and code only |
 
 The token and device endpoints come from the issuer's `/.well-known/openid-configuration`.
 
 The client must be a public client with the device authorization grant enabled. If the gateway
-checks the token audience, the client must issue tokens for that audience, for example with a
-Keycloak audience mapper.
+checks the token audience, the client must issue tokens for that audience.
+
+Providers differ in how they issue the audience and a refresh token:
+
+- Keycloak returns a refresh token for `openid`. Add the audience with an audience mapper on the
+  client.
+- Okta and Auth0 return a refresh token only for the `offline_access` scope:
+  `--scope "openid offline_access"`. Auth0 also needs `--audience` set to the API identifier to
+  return a JWT access token.
 
 ## How tokens are used
 
 - Tokens are cached in `contextctl/token.json` under your user config directory
   (`~/Library/Application Support` on macOS, `$XDG_CONFIG_HOME` or `~/.config` on Linux). The file
   is readable only by you.
-- Each request sends the access token as `Authorization: Bearer`. It is also sent as `X-SH-Auth`
-  for gateways that read that header.
+- Each request sends the access token as `Authorization: Bearer`.
 - An expired access token is refreshed with the cached refresh token. When the refresh token has
   also expired, commands ask you to run `contextctl login` again.
-- `CS_TOKEN`, when set, is used instead of the cache. Unset it to use your sign-in.
+- `CS_TOKEN`, when set, is used instead of the cache. Unset it to use your sign-in. It is sent as
+  `X-SH-Auth`, and also as `Authorization: Bearer` when it is a JWT. A plain gateway token is not
+  sent as Bearer, because a gateway that validates Bearer JWTs would reject it.
 - `contextctl` never prints tokens.

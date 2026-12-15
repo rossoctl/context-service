@@ -53,6 +53,8 @@ Environment:
   CS_TOKEN               Gateway token for public access (overrides "contextctl login")
   CS_OIDC_ISSUER         OIDC issuer URL for login
   CS_OIDC_CLIENT_ID      OIDC client ID for login (default contextctl)
+  CS_OIDC_SCOPE          Scopes for login (default openid)
+  CS_OIDC_AUDIENCE       API audience for login, for providers that need one
   CS_SUBJECT             Authenticated identity as kind:name (default user:anonymous)
   CS_NAMESPACE           Default context namespace (default context-service)
   CS_STORAGE_CLASS       Default storage class for create
@@ -1850,7 +1852,8 @@ expires. CS_TOKEN, when set, is used instead of the cache.
 Options:
   --issuer URL          OIDC issuer URL (default CS_OIDC_ISSUER)
   --client-id ID        OIDC public client ID (default CS_OIDC_CLIENT_ID or contextctl)
-  --scope SCOPES        Scopes to request (default openid)
+  --scope SCOPES        Scopes to request (default CS_OIDC_SCOPE or openid)
+  --audience AUDIENCE   API audience to request (default CS_OIDC_AUDIENCE; needed by Auth0)
   --no-browser          Print the URL and code without opening a browser
 
 Example:

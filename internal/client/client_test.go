@@ -184,27 +184,40 @@ func TestClientSendsToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	if err := New(server.URL, "static", nil).Health(context.Background()); err != nil {
-		t.Fatal(err)
+	jwt := "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGEifQ.c2ln"
+	for _, test := range []struct {
+		name, token, source, wantAuthorization, wantLegacy string
+	}{
+		{name: "plain static token", token: "gateway-secret", wantLegacy: "gateway-secret"},
+		{name: "static JWT", token: jwt, wantAuthorization: "Bearer " + jwt, wantLegacy: jwt},
+		{name: "token source", source: "cached", wantAuthorization: "Bearer cached"},
+		{name: "static token wins", token: "gateway-secret", source: "cached", wantLegacy: "gateway-secret"},
+		{name: "anonymous"},
+	} {
+		c := New(server.URL, test.token, nil)
+		if test.source != "" {
+			source := test.source
+			c.SetTokenSource(func(context.Context) (string, error) { return source, nil })
+		}
+		if err := c.Health(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if authorization != test.wantAuthorization || legacy != test.wantLegacy {
+			t.Errorf("%s: Authorization = %q, X-SH-Auth = %q", test.name, authorization, legacy)
+		}
 	}
-	if authorization != "Bearer static" || legacy != "static" {
-		t.Fatalf("static token headers = %q, %q", authorization, legacy)
-	}
+}
 
-	c := New(server.URL, "", nil)
-	c.SetTokenSource(func(context.Context) (string, error) { return "cached", nil })
-	if err := c.Health(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if authorization != "Bearer cached" {
-		t.Fatalf("token source header = %q", authorization)
-	}
-
-	c = New(server.URL, "", nil)
-	if err := c.Health(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if authorization != "" || legacy != "" {
-		t.Fatalf("anonymous request sent auth headers %q, %q", authorization, legacy)
+func TestLooksLikeJWT(t *testing.T) {
+	for token, want := range map[string]bool{
+		"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGEifQ.c2ln": true,
+		"replace-with-gateway-token":                   false,
+		"a.b":                                          false,
+		"a b.c.d":                                      false,
+		".b.c":                                         false,
+	} {
+		if got := looksLikeJWT(token); got != want {
+			t.Errorf("looksLikeJWT(%q) = %v", token, got)
+		}
 	}
 }
