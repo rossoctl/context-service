@@ -37,7 +37,10 @@ func deriveMemory(args []string) error {
 	name := flags.String("name", "", "name for the generated memory context")
 	agent := flags.String("agent", "claude", "generator agent")
 	model := flags.String("model", "", "optional agent model")
-	maxInput := flags.Int64("max-input", defaultGenerationInputLimit, "maximum captured text bytes")
+	maxInput := flags.Int64("max-input", defaultGenerationInputLimit, "maximum text bytes sent to the generator")
+	raw := flags.Bool("raw", false, "send captured files unchanged instead of normalized transcripts")
+	var sessions sessionFlags
+	flags.Var(&sessions, "session", "limit input to a captured session ID (repeatable)")
 	flags.Usage = func() { showHelp([]string{"context", "derive", "memory"}) }
 	sourceName, err := parseSingleArgument(flags, args, "source state context")
 	if err != nil {
@@ -53,14 +56,16 @@ func deriveMemory(args []string) error {
 		return errors.New("--max-input must be positive")
 	}
 	store := localContextStore()
-	source, err := store.StateForGeneration(sourceName, *maxInput)
+	source, err := store.StateForGeneration(sourceName, localcontext.GenerationOptions{MaxTextBytes: *maxInput, Raw: *raw, Sessions: sessions})
 	if err != nil {
-		return err
+		return generationInputError(err, true)
 	}
+	parameters := generationParameters(*agent, *model, *maxInput, source)
 	if existing, getErr := store.Get(*name); getErr == nil {
 		if existing.Type == "memory" && existing.Derivation != nil &&
 			existing.Derivation.SourceContext == source.Name &&
-			existing.Derivation.SourceRevision == source.Revision.Digest {
+			existing.Derivation.SourceRevision == source.Revision.Digest &&
+			sameInputSelection(existing.Derivation.Parameters, parameters) {
 			fmt.Printf("%s is current for %s@%s\n", *name, source.Name, shortRevision(source.Revision.Digest))
 			return nil
 		}
@@ -68,14 +73,11 @@ func deriveMemory(args []string) error {
 	} else if !errors.Is(getErr, localcontext.ErrNotFound) {
 		return getErr
 	}
+	printGenerationInput(source)
 	prompt := memoryPrompt(source)
 	output, generator, err := memoryGenerator(context.Background(), *agent, *model, prompt)
 	if err != nil {
 		return err
-	}
-	parameters := map[string]string{"agent": *agent, "maxInputBytes": fmt.Sprint(*maxInput)}
-	if *model != "" {
-		parameters["model"] = *model
 	}
 	manifest, err := store.CreateDerivedMemory(*name, source, generator, output, parameters)
 	if err != nil {
@@ -190,7 +192,8 @@ func deriveKnowledge(args []string) error {
 	name := flags.String("name", "", "name for the generated knowledge context")
 	agent := flags.String("agent", "claude", "generator agent")
 	model := flags.String("model", "", "optional agent model")
-	maxInput := flags.Int64("max-input", defaultGenerationInputLimit, "maximum text bytes per source")
+	maxInput := flags.Int64("max-input", defaultGenerationInputLimit, "maximum text bytes sent per source")
+	raw := flags.Bool("raw", false, "send captured files unchanged instead of normalized transcripts")
 	var sourceNames sourceFlags
 	flags.Var(&sourceNames, "from", "source state or memory context (repeatable)")
 	flags.Usage = func() { showHelp([]string{"context", "derive", "knowledge"}) }
@@ -218,9 +221,9 @@ func deriveKnowledge(args []string) error {
 			return fmt.Errorf("source context %s was specified more than once", sourceName)
 		}
 		seenSources[sourceName] = true
-		source, err := store.ContextForKnowledge(sourceName, *maxInput)
+		source, err := store.ContextForKnowledge(sourceName, localcontext.GenerationOptions{MaxTextBytes: *maxInput, Raw: *raw})
 		if err != nil {
-			return err
+			return generationInputError(err, false)
 		}
 		sources = append(sources, source)
 	}
@@ -254,6 +257,7 @@ func deriveKnowledge(args []string) error {
 			reusedRecords += len(reused)
 			continue
 		}
+		printGenerationInput(source)
 		drafts, generator, err := knowledgeGenerator(context.Background(), *agent, *model, knowledgePrompt(source))
 		if err != nil {
 			return err
@@ -282,7 +286,7 @@ func deriveKnowledge(args []string) error {
 		}
 	}
 	sort.Strings(generatorNames)
-	parameters := map[string]string{"agent": *agent, "maxInputBytes": fmt.Sprint(*maxInput)}
+	parameters := map[string]string{"agent": *agent, "maxInputBytes": fmt.Sprint(*maxInput), "input": localcontext.GenerationInputParameter(inputMode(*raw))}
 	if *model != "" {
 		parameters["model"] = *model
 	}
@@ -364,4 +368,76 @@ func memoryPath(manifest localcontext.Manifest) string {
 
 func knowledgePath(manifest localcontext.Manifest) string {
 	return manifest.Path + string(os.PathSeparator) + "knowledge"
+}
+
+type sessionFlags []string
+
+func (values *sessionFlags) String() string { return strings.Join(*values, ",") }
+func (values *sessionFlags) Set(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return errors.New("session ID cannot be empty")
+	}
+	if !containsString(*values, value) {
+		*values = append(*values, value)
+	}
+	return nil
+}
+
+func inputMode(raw bool) string {
+	if raw {
+		return localcontext.GenerationInputRaw
+	}
+	return localcontext.GenerationInputNormalized
+}
+
+func generationParameters(agent, model string, maxInput int64, source localcontext.GenerationSource) map[string]string {
+	parameters := map[string]string{"agent": agent, "maxInputBytes": fmt.Sprint(maxInput), "input": localcontext.GenerationInputParameter(source.InputMode)}
+	if model != "" {
+		parameters["model"] = model
+	}
+	if len(source.Sessions) > 0 {
+		parameters["sessions"] = strings.Join(source.Sessions, ",")
+	}
+	return parameters
+}
+
+// sameInputSelection reports whether an existing derivation used the same
+// input mode, normalizer version, and sessions. Derivations made before input
+// modes existed used raw input.
+func sameInputSelection(existing, current map[string]string) bool {
+	mode := existing["input"]
+	if mode == "" {
+		mode = localcontext.GenerationInputRaw
+	}
+	return mode == current["input"] && existing["sessions"] == current["sessions"]
+}
+
+func printGenerationInput(source localcontext.GenerationSource) {
+	files := "files"
+	if len(source.Files) == 1 {
+		files = "file"
+	}
+	line := fmt.Sprintf("Input: %s, %s sent from %d %s", source.InputMode, localcontext.FormatBytes(source.TextBytes), len(source.Files), files)
+	if source.InputMode == localcontext.GenerationInputNormalized {
+		line += fmt.Sprintf(" (%s before normalization)", localcontext.FormatBytes(source.CapturedBytes))
+	}
+	fmt.Println(line)
+}
+
+// generationInputError adds next steps to an oversized-input error.
+func generationInputError(err error, sessionsSupported bool) error {
+	var limit *localcontext.GenerationLimitError
+	if !errors.As(err, &limit) {
+		return err
+	}
+	var hints []string
+	if limit.InputMode == localcontext.GenerationInputRaw {
+		hints = append(hints, "drop --raw to normalize transcripts (tool output is shortened, thinking is dropped)")
+	}
+	if sessionsSupported {
+		hints = append(hints, "--session ID to derive from selected sessions only (repeatable)")
+	}
+	hints = append(hints, fmt.Sprintf("--max-input BYTES to raise the limit; all input is still sent in one generator call (%s is roughly %d tokens), which can exceed the model's context window", localcontext.FormatBytes(limit.TextBytes), limit.TextBytes/4))
+	return fmt.Errorf("%w\noptions:\n  %s", err, strings.Join(hints, "\n  "))
 }
