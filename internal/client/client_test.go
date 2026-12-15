@@ -176,3 +176,48 @@ func TestClientSendsContextSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClientSendsToken(t *testing.T) {
+	var authorization, legacy string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization, legacy = r.Header.Get("Authorization"), r.Header.Get("X-SH-Auth")
+	}))
+	defer server.Close()
+
+	jwt := "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGEifQ.c2ln"
+	for _, test := range []struct {
+		name, token, source, wantAuthorization, wantLegacy string
+	}{
+		{name: "plain static token", token: "gateway-secret", wantLegacy: "gateway-secret"},
+		{name: "static JWT", token: jwt, wantAuthorization: "Bearer " + jwt, wantLegacy: jwt},
+		{name: "token source", source: "cached", wantAuthorization: "Bearer cached"},
+		{name: "static token wins", token: "gateway-secret", source: "cached", wantLegacy: "gateway-secret"},
+		{name: "anonymous"},
+	} {
+		c := New(server.URL, test.token, nil)
+		if test.source != "" {
+			source := test.source
+			c.SetTokenSource(func(context.Context) (string, error) { return source, nil })
+		}
+		if err := c.Health(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if authorization != test.wantAuthorization || legacy != test.wantLegacy {
+			t.Errorf("%s: Authorization = %q, X-SH-Auth = %q", test.name, authorization, legacy)
+		}
+	}
+}
+
+func TestLooksLikeJWT(t *testing.T) {
+	for token, want := range map[string]bool{
+		"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGEifQ.c2ln": true,
+		"replace-with-gateway-token":                   false,
+		"a.b":                                          false,
+		"a b.c.d":                                      false,
+		".b.c":                                         false,
+	} {
+		if got := looksLikeJWT(token); got != want {
+			t.Errorf("looksLikeJWT(%q) = %v", token, got)
+		}
+	}
+}

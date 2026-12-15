@@ -16,13 +16,20 @@ import (
 )
 
 type Client struct {
-	baseURL string
-	token   string
-	subject string
-	http    *http.Client
+	baseURL     string
+	token       string
+	tokenSource func(context.Context) (string, error)
+	subject     string
+	http        *http.Client
 }
 
 func (c *Client) SetSubject(subject string) { c.subject = strings.TrimSpace(subject) }
+
+// SetTokenSource supplies the token lazily on each request, for example from a sign-in cache that
+// refreshes expired tokens. It is used only when no static token was given to New.
+func (c *Client) SetTokenSource(source func(context.Context) (string, error)) {
+	c.tokenSource = source
+}
 
 func New(baseURL, token string, httpClient *http.Client) *Client {
 	if httpClient == nil {
@@ -202,7 +209,20 @@ func (c *Client) do(ctx context.Context, method, path string, input, output any)
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.token != "" {
+		// A static gateway token may not be a JWT; a gateway that validates Bearer JWTs would
+		// reject it, so it is sent as a Bearer token only when it looks like one.
 		req.Header.Set("X-SH-Auth", c.token)
+		if looksLikeJWT(c.token) {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+	} else if c.tokenSource != nil {
+		token, err := c.tokenSource(ctx)
+		if err != nil {
+			return err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 	if c.subject != "" {
 		req.Header.Set("X-Context-Subject", c.subject)
@@ -225,4 +245,18 @@ func (c *Client) do(ctx context.Context, method, path string, input, output any)
 		return json.NewDecoder(response.Body).Decode(output)
 	}
 	return nil
+}
+
+// looksLikeJWT reports whether token has the three base64url segments of a JWS compact token.
+func looksLikeJWT(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts[:2] {
+		if part == "" || strings.Trim(part, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return false
+		}
+	}
+	return true
 }

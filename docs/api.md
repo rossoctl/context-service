@@ -172,11 +172,11 @@ ordered history without mounting the PVC. See [Context revisions and provenance]
 | `501` | `unsupported` | The storage backend cannot perform the requested lifecycle operation |
 | `500` | `internal_error` | Kubernetes or service failure |
 
-The service expects authentication at its ingress gateway. `contextctl` sends its configured token
-as `X-SH-Auth` and `CS_SUBJECT` as `X-Context-Subject`. A production gateway must strip untrusted
-subject headers and inject the authenticated `kind:name` identity. See [Context access and
-consumers](context-access.md) for grants, Kubernetes service-account mapping, discovery, and safe
-deletion.
+The service expects authentication at its ingress gateway. `contextctl` sends `CS_TOKEN` as
+`X-SH-Auth` (and as `Authorization: Bearer` when it is a JWT), the cached [sign-in](sign-in.md)
+token as `Authorization: Bearer`, and `CS_SUBJECT` as `X-Context-Subject`. A production gateway must strip untrusted subject headers
+and inject the authenticated `kind:name` identity. See [Context access and consumers](context-access.md)
+for grants, Kubernetes service-account mapping, discovery, and safe deletion.
 
 Artifact publication is a local `contextctl` workflow whose portable bundles use the existing PVC
 and S3 synchronization paths. See [Artifact contexts](artifacts.md).
