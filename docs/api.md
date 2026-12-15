@@ -12,6 +12,7 @@ Context Service creates the PVC and returns the attachment a runtime mounts. Exe
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/healthz` | Service health |
+| `GET` | `/.well-known/jwks.json` | Public key for upload tokens (ES256) |
 | `GET` | `/v1/storage-classes` | List storage choices available for context resources |
 | `POST` | `/v1/contexts` | Create a named PVC-backed context resource |
 | `GET` | `/v1/namespaces/{namespace}/contexts` | List named context resources |

@@ -228,12 +228,13 @@ func (h *handler) issueContextUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "create upload capability")
 		return
 	}
-	token, err := randomToken(32)
+	issuedAt := h.uploads.now().UTC()
+	expiresAt := issuedAt.Add(uploadCapabilityTTL)
+	token, err := h.signer.sign(id, issuedAt, expiresAt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "create upload capability")
 		return
 	}
-	expiresAt := h.uploads.now().Add(uploadCapabilityTTL).UTC()
 	h.uploads.put(id, uploadCapability{
 		namespace: namespace, context: name,
 		storageUID: resource.StorageUID, tokenHash: sha256.Sum256([]byte(token)), expiresAt: expiresAt, state: "issued",

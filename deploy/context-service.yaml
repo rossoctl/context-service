@@ -116,6 +116,14 @@ spec:
                   name: context-service-control-plane
                   key: token
                   optional: true
+            # ES256 key for upload tokens (Secret context-service-upload-signing,
+            # key key.pem). Without it a key is generated at startup.
+            - name: CS_UPLOAD_SIGNING_KEY_FILE
+              value: /etc/context-service/upload-signing/key.pem
+          volumeMounts:
+            - name: upload-signing
+              mountPath: /etc/context-service/upload-signing
+              readOnly: true
           ports:
             - name: http
               containerPort: 8080
@@ -138,6 +146,11 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+      volumes:
+        - name: upload-signing
+          secret:
+            secretName: context-service-upload-signing
+            optional: true
 ---
 apiVersion: v1
 kind: Service

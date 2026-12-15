@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,17 +50,42 @@ func main() {
 		log.Fatal(err)
 	}
 
+	signingKey, err := loadUploadSigningKey(os.Getenv("CS_UPLOAD_SIGNING_KEY_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if signingKey == nil {
+		log.Print("no upload signing key file: upload tokens use a key generated at startup")
+	}
+
 	addr := envOr("CS_LISTEN_ADDR", ":8080")
 	server := &http.Server{
 		Addr: addr,
 		Handler: api.NewHandler(manager, api.Options{
 			ControlPlaneToken: os.Getenv("CS_CONTROL_PLANE_TOKEN"),
+			UploadSigningKey:  signingKey,
 		}),
 		ReadHeaderTimeout: api.ReadHeaderTimeout,
 	}
 
 	log.Printf("context-service listening on %s (namespace=%s)", addr, config.Namespace)
 	log.Fatal(server.ListenAndServe())
+}
+
+// loadUploadSigningKey returns nil, nil when path is empty or the file does not exist, so the
+// service falls back to a key generated at startup. Any other read or parse error is returned.
+func loadUploadSigningKey(path string) (*ecdsa.PrivateKey, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return api.ParseUploadSigningKey(data)
 }
 
 func runExportHelper() {

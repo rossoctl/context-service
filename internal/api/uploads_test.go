@@ -105,7 +105,7 @@ func TestContextUploadCapabilityRequiresExplicitAuthorizedSubject(t *testing.T) 
 }
 
 func TestContextUploadCapabilityExpires(t *testing.T) {
-	h := &handler{manager: &fakeManager{}, uploads: newUploadCapabilities("moca-secret")}
+	h := &handler{manager: &fakeManager{}, uploads: newUploadCapabilities("moca-secret"), signer: testSigner(t)}
 	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 	h.uploads.now = func() time.Time { return now }
 	mux := http.NewServeMux()
