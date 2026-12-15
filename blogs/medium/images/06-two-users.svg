@@ -55,7 +55,7 @@
   <text x="1082" y="256" text-anchor="middle" class="body">PVC A</text>
 
   <line x1="35" y1="321" x2="1150" y2="321" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8 8"/>
-  <rect x="515" y="307" width="170" height="28" rx="14" fill="#f8fafc"/>
+  <rect x="490" y="307" width="220" height="28" rx="14" fill="#f8fafc"/>
   <text x="600" y="326" text-anchor="middle" class="boundary">USER ISOLATION BOUNDARY</text>
 
   <rect x="35" y="353" width="200" height="120" rx="15" fill="#cffafe" stroke="#0891b2" stroke-width="2" filter="url(#shadow)"/>

@@ -1,40 +1,42 @@
 # Moca integration
 
-Moca is the workload-facing control plane. It creates and selects the execution
-environments (sandboxes) that run agents. Context Service stores the context those environments
-use.
+[Moca](https://github.com/rossoctl/moca) runs AI coding agents' work in sandboxes. Context Service
+stores the context that work starts from.
 
 ```text
-Agent workload --> Moca /runs           --> sandbox lease and execution
-Moca           --> Context Service /v1/contexts --> PVC mounted by the sandbox
+Local agent --> Moca workload          --> sandboxes that run tasks
+Moca        --> Context Service /v1/contexts --> frozen bundle copied into each sandbox
 ```
 
-Moca gets context into a sandbox in one of two ways:
+No pod mounts the Context PVC. Moca gets context into a sandbox in one of two ways:
 
-- **Bundle delivery** for Moca's shared, long-running sandboxes, which can't mount a new PVC. Used
-  today.
-- **PVC attachment** for sandboxes Moca creates per workload, planned in
-  [rossoctl/moca#476](https://github.com/rossoctl/moca/issues/476).
+- **Bundle delivery** for Moca's shared sandboxes. This is the default.
+- **Per-workload volume** for workloads created with `--sandboxes N --mount …` (shipped in
+  [rossoctl/moca#476](https://github.com/rossoctl/moca/issues/476)). Moca's provisioner seeds a
+  volume of its own from the frozen bundle. The operator has to enable per-workload sandboxes.
 
-## PVC attachment
-
-Moca creates or reads a named context and mounts the returned PVC in a sandbox it created for that
-workload:
-
-```text
-POST /v1/contexts      {"name": "shared-review", "namespace": "team1", "type": "workspace", ...}
-attachment             {"kind": "pvc", "claimName": "context-shared-review"}
-```
-
-Moca owns sandbox creation, routing, Redis leases, and release. Context Service owns the context's
-lifecycle, revisions, snapshots, access, backup, and sync. Deleting a sandbox never deletes its
-context; delete the context explicitly when it is no longer needed.
+Moca's side of the integration is described in its
+[context workflows guide](https://github.com/rossoctl/moca/blob/main/docs/harness/concepts/context-workflows.md).
 
 ## Bundle delivery
 
 Moca creates the Context, has the client upload a bundle, freezes the revision, and downloads that
-revision as a bundle that it copies into the sandbox. See
-[How context uploads work](context-upload.md).
+revision as a bundle that it copies into the sandbox. Every task in the workload starts from the
+same files. See [How context uploads work](context-upload.md).
+
+## Per-workload volume
+
+For a workload with its own sandboxes, Moca's provisioner creates the pods and a volume, and seeds
+the volume from the same frozen bundle. The volume belongs to Moca, not to Context Service.
+
+## Who owns what
+
+Moca owns sandbox creation, routing, and the workload's own storage. Context Service owns the
+context's lifecycle, revisions, snapshots, and access. Backup and sync run in `contextctl`, on the
+client.
+
+Deleting a Moca workload deletes its Context too. Because no pod mounts the Context PVC, the rule
+that blocks deleting a context while it has consumers doesn't apply to Moca's contexts.
 
 ## Migration from sandbox pools
 
