@@ -246,6 +246,7 @@ func TestClaudeProjectKeyMatchesClaudeCode(t *testing.T) {
 		"/Users/me/projects/agent-notes":       "-Users-me-projects-agent-notes",
 		"/Users/me/src/github.com/org/my_repo": "-Users-me-src-github-com-org-my-repo",
 		"/home/me/work dir/v1.2":               "-home-me-work-dir-v1-2",
+		"/home/me/café/📝notes":                 "-home-me-caf----notes",
 	}
 	for path, want := range cases {
 		if got := ClaudeProjectKey(path); got != want {

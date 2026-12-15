@@ -269,15 +269,22 @@ func (s *Store) RestoreClaude(name, projectPath, claudeHome string) (Capture, st
 // ClaudeProjectKey returns the directory name Claude Code uses under
 // projects/ for a project path. Claude replaces every character that is not
 // an ASCII letter or digit with "-", so /src/github.com/a_b becomes
-// -src-github-com-a-b.
+// -src-github-com-a-b. Claude works on UTF-16 code units, so a character
+// outside the Basic Multilingual Plane, such as an emoji, becomes "--".
 func ClaudeProjectKey(projectPath string) string {
 	cleaned := filepath.Clean(projectPath)
-	return strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			return r
+	var key strings.Builder
+	for _, r := range cleaned {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
+			key.WriteRune(r)
+		case r > 0xFFFF:
+			key.WriteString("--")
+		default:
+			key.WriteByte('-')
 		}
-		return '-'
-	}, cleaned)
+	}
+	return key.String()
 }
 
 func (s *Store) contextDir(name string) string {
