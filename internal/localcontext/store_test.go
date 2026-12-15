@@ -247,6 +247,12 @@ func TestClaudeProjectKeyMatchesClaudeCode(t *testing.T) {
 		"/Users/me/src/github.com/org/my_repo": "-Users-me-src-github-com-org-my-repo",
 		"/home/me/work dir/v1.2":               "-home-me-work-dir-v1-2",
 		"/home/me/café/📝notes":                 "-home-me-caf----notes",
+		// Longer than 200 characters: cut to 200, then "-" and a hash. Expected
+		// values come from Claude Code 2.1.336's own function.
+		"/Users/me/" + strings.Repeat("a", 190):                        "-Users-me-" + strings.Repeat("a", 190),
+		"/Users/me/" + strings.Repeat("a", 191):                        "-Users-me-" + strings.Repeat("a", 190) + "-yc9sn4",
+		"/Users/me/" + strings.Repeat("a", 185) + "/📝café-notes":       "-Users-me-" + strings.Repeat("a", 185) + "---ca-6hobz8",
+		"/x/" + strings.Repeat("long-directory-name/", 12) + "project": "-x-" + strings.Repeat("long-directory-name-", 9) + "long-directory-na-t6epqn",
 	}
 	for path, want := range cases {
 		if got := ClaudeProjectKey(path); got != want {

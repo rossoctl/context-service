@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const manifestVersion = 1
@@ -271,6 +273,8 @@ func (s *Store) RestoreClaude(name, projectPath, claudeHome string) (Capture, st
 // an ASCII letter or digit with "-", so /src/github.com/a_b becomes
 // -src-github-com-a-b. Claude works on UTF-16 code units, so a character
 // outside the Basic Multilingual Plane, such as an emoji, becomes "--".
+// A key longer than 200 characters is cut to 200 and gets "-" and a base-36
+// hash of the path appended, as Claude Code does.
 func ClaudeProjectKey(projectPath string) string {
 	cleaned := filepath.Clean(projectPath)
 	var key strings.Builder
@@ -284,7 +288,29 @@ func ClaudeProjectKey(projectPath string) string {
 			key.WriteByte('-')
 		}
 	}
-	return key.String()
+	sanitized := key.String()
+	if len(sanitized) <= claudeProjectKeyMax {
+		return sanitized
+	}
+	return sanitized[:claudeProjectKeyMax] + "-" + strconv.FormatInt(claudePathHash(cleaned), 36)
+}
+
+// claudeProjectKeyMax is the longest project key Claude Code uses before it
+// shortens the key and adds a hash.
+const claudeProjectKeyMax = 200
+
+// claudePathHash is the hash Claude Code appends to long project keys: a
+// 32-bit h = h*31 + c over the path's UTF-16 code units, returned as an
+// absolute value.
+func claudePathHash(path string) int64 {
+	var h int32
+	for _, unit := range utf16.Encode([]rune(path)) {
+		h = h*31 + int32(unit)
+	}
+	if h < 0 {
+		return -int64(h)
+	}
+	return int64(h)
 }
 
 func (s *Store) contextDir(name string) string {
