@@ -49,7 +49,7 @@ func (m *Manager) ExportFrozenContext(ctx context.Context, namespace, name, revi
 	if err := m.cleanupExpiredContextHelperPods(ctx, namespace, "exporter", 10*time.Minute); err != nil {
 		return err
 	}
-	pod := buildContextExportPod(namespace, pvc.Name, pvc.UID, m.config.UploadImage)
+	pod := buildContextExportPod(namespace, pvc.Name, pvc.UID, m.helperPodSettings())
 	created, err := m.core.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("create context export helper: %w", err)
@@ -62,7 +62,7 @@ func (m *Manager) ExportFrozenContext(ctx context.Context, namespace, name, revi
 			_ = m.deleteContextUploadPod(cleanupContext, namespace, created.Name)
 		}
 	}()
-	if err := m.waitForContextUploadPod(ctx, namespace, created.Name); err != nil {
+	if err := m.waitForContextHelperPod(ctx, namespace, created.Name, pvc.Name); err != nil {
 		return err
 	}
 	pvc, err = m.contextPVC(ctx, namespace, name)
@@ -119,7 +119,7 @@ func (m *Manager) UploadContext(ctx context.Context, namespace, name, expectedUI
 	if err := m.cleanupExpiredContextUploadPods(ctx, namespace, 10*time.Minute); err != nil {
 		return contextresource.UploadResult{}, err
 	}
-	pod := buildContextUploadPod(namespace, pvc.Name, pvc.UID, m.config.UploadImage)
+	pod := buildContextUploadPod(namespace, pvc.Name, pvc.UID, m.helperPodSettings())
 	created, err := m.core.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
 		return contextresource.UploadResult{}, fmt.Errorf("create context upload helper: %w", err)
@@ -132,7 +132,7 @@ func (m *Manager) UploadContext(ctx context.Context, namespace, name, expectedUI
 			_ = m.deleteContextUploadPod(cleanupContext, namespace, created.Name)
 		}
 	}()
-	if err := m.waitForContextUploadPod(ctx, namespace, created.Name); err != nil {
+	if err := m.waitForContextHelperPod(ctx, namespace, created.Name, pvc.Name); err != nil {
 		return contextresource.UploadResult{}, err
 	}
 	request := m.core.CoreV1().RESTClient().Post().
@@ -301,8 +301,8 @@ func (m *Manager) cleanupExpiredContextHelperPods(ctx context.Context, namespace
 	return nil
 }
 
-func buildContextExportPod(namespace, claimName string, claimUID types.UID, image string) *corev1.Pod {
-	pod := buildContextUploadPod(namespace, claimName, claimUID, image)
+func buildContextExportPod(namespace, claimName string, claimUID types.UID, helper helperPodSettings) *corev1.Pod {
+	pod := buildContextUploadPod(namespace, claimName, claimUID, helper)
 	pod.GenerateName = "context-export-"
 	pod.Labels["context.rossoctl.io/component"] = "exporter"
 	pod.Spec.Containers[0].Name = "exporter"
@@ -330,34 +330,21 @@ func (m *Manager) deleteContextUploadPod(ctx context.Context, namespace, name st
 	return nil
 }
 
-func (m *Manager) waitForContextUploadPod(ctx context.Context, namespace, name string) error {
-	err := wait.PollUntilContextTimeout(ctx, 200*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
-		pod, err := m.core.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		switch pod.Status.Phase {
-		case corev1.PodRunning:
-			return true, nil
-		case corev1.PodFailed, corev1.PodSucceeded:
-			return false, fmt.Errorf("context upload helper entered phase %s", pod.Status.Phase)
-		default:
-			return false, nil
-		}
-	})
-	if err != nil {
-		return fmt.Errorf("wait for context upload helper: %w", err)
-	}
-	return nil
-}
-
-func buildContextUploadPod(namespace, claimName string, claimUID types.UID, image string) *corev1.Pod {
+// buildContextUploadPod returns the helper Pod spec. The image is pinned by
+// digest to the running Context Service. Pull Secrets and the ServiceAccount
+// must already exist in the context namespace; Context Service never copies
+// Secrets between namespaces.
+func buildContextUploadPod(namespace, claimName string, claimUID types.UID, helper helperPodSettings) *corev1.Pod {
 	deadline := int64(300)
 	nonRoot := true
 	noToken := false
 	user := int64(65532)
 	fsGroupChangePolicy := corev1.FSGroupChangeOnRootMismatch
 	seccompProfile := &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}
+	var pullSecrets []corev1.LocalObjectReference
+	for _, name := range helper.ImagePullSecrets {
+		pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: name})
+	}
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			GenerateName: "context-upload-", Namespace: namespace,
@@ -366,13 +353,15 @@ func buildContextUploadPod(namespace, claimName string, claimUID types.UID, imag
 		},
 		Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever, ActiveDeadlineSeconds: &deadline,
+			ServiceAccountName: helper.ServiceAccount, ImagePullSecrets: pullSecrets,
+			// The ServiceAccount only supplies pull credentials; helpers get no token.
 			AutomountServiceAccountToken: &noToken,
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot: &nonRoot, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
 				FSGroupChangePolicy: &fsGroupChangePolicy, SeccompProfile: seccompProfile,
 			},
 			Containers: []corev1.Container{{
-				Name: "uploader", Image: image, Args: []string{"upload-wait"},
+				Name: "uploader", Image: helper.Image, Args: []string{"upload-wait"},
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("32Mi")},
 					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("256Mi")},

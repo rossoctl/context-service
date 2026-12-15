@@ -110,6 +110,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # Upload and export helper Pods. See docs/context-upload.md#helper-pods.
+            # Raise the start timeout for storage that binds slowly (max 240s).
+            - name: CS_HELPER_START_TIMEOUT
+              value: 180s
+            # For a private registry, name a pull Secret (or a ServiceAccount
+            # that carries one) that exists in every context namespace:
+            # - name: CS_HELPER_IMAGE_PULL_SECRETS
+            #   value: context-service-pull
+            # - name: CS_HELPER_SERVICE_ACCOUNT
+            #   value: context-helper
             - name: CS_CONTROL_PLANE_TOKEN
               valueFrom:
                 secretKeyRef:
