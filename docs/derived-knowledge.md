@@ -24,6 +24,12 @@ contextctl ctx search project-knowledge "release schedule"
 Claude and Codex are supported generators. Each source is processed independently. Repeating the
 command reuses records whose source revision has not changed and regenerates only changed sources.
 
+State transcripts are normalized before generation in the same way as for memory: conversation text is
+kept, tool output is shortened, and thinking is dropped. `--raw` sends the captured files unchanged,
+and `--max-input` (default 2 MiB) limits the text sent per source, measured after normalization. See
+[Generation input](derived-memory.md#generation-input). Reused records are not regenerated when only
+the input mode changes; use a new `--name` to compare modes.
+
 ## On-disk contract
 
 ```text

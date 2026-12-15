@@ -61,7 +61,7 @@ func TestMultiSourceLineageSurvivesMissingSourcesAndBundleRoundTrip(t *testing.T
 		if _, _, err := store.CaptureSessionFile(name, "codex", project, "session-1", session); err != nil {
 			t.Fatal(err)
 		}
-		source, err := store.ContextForKnowledge(name, 1024)
+		source, err := store.ContextForKnowledge(name, GenerationOptions{MaxTextBytes: 1024})
 		if err != nil {
 			t.Fatal(err)
 		}

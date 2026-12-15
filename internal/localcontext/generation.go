@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,20 +19,80 @@ type GenerationSource struct {
 	Revision Revision
 	Content  string
 	Files    []string
+	// InputMode is GenerationInputNormalized or GenerationInputRaw.
+	InputMode string
+	// CapturedBytes is the on-disk size of the files considered; TextBytes is
+	// the size of the text actually sent to the generator.
+	CapturedBytes int64
+	TextBytes     int64
+	Sessions      []string
+}
+
+// GenerationOptions controls which captured bytes are sent to a generator.
+type GenerationOptions struct {
+	// MaxTextBytes limits the text sent, measured after filtering and
+	// normalization. Zero means no limit.
+	MaxTextBytes int64
+	// Raw sends captured files unchanged instead of normalized transcripts.
+	Raw bool
+	// Sessions limits harness files to the named session IDs.
+	Sessions []string
+}
+
+// GenerationFileSize is one file's contribution to generation input.
+type GenerationFileSize struct {
+	Path  string
+	Bytes int64
+}
+
+// GenerationLimitError reports input that is larger than the generation limit.
+type GenerationLimitError struct {
+	Context   string
+	InputMode string
+	TextBytes int64
+	Limit     int64
+	Largest   []GenerationFileSize
+}
+
+func (e *GenerationLimitError) Error() string {
+	var message strings.Builder
+	fmt.Fprintf(&message, "%s input for %s is %s (%d bytes), over the generation limit of %s (%d bytes)",
+		e.InputMode, e.Context, FormatBytes(e.TextBytes), e.TextBytes, FormatBytes(e.Limit), e.Limit)
+	if len(e.Largest) > 0 {
+		message.WriteString("\nlargest files:")
+		for _, file := range e.Largest {
+			fmt.Fprintf(&message, "\n  %10s  %s", FormatBytes(file.Bytes), file.Path)
+		}
+	}
+	return message.String()
+}
+
+// FormatBytes renders a byte count with a binary unit.
+func FormatBytes(value int64) string {
+	const unit = 1024
+	if value < unit {
+		return fmt.Sprintf("%d B", value)
+	}
+	div, exp := int64(unit), 0
+	for n := value / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(value)/float64(div), "KMGTPE"[exp])
 }
 
 // StateForGeneration returns a stable text view and revision while capture is
 // locked. Binary files contribute to the revision but are not sent to the
 // generator.
-func (s *Store) StateForGeneration(name string, maxTextBytes int64) (GenerationSource, error) {
-	return s.contextForGeneration(name, maxTextBytes, map[string]bool{"state": true, "history": true}, []string{"harnesses"}, "memory generation requires state")
+func (s *Store) StateForGeneration(name string, options GenerationOptions) (GenerationSource, error) {
+	return s.contextForGeneration(name, options, map[string]bool{"state": true, "history": true}, []string{"harnesses"}, "memory generation requires state")
 }
 
-func (s *Store) ContextForKnowledge(name string, maxTextBytes int64) (GenerationSource, error) {
-	return s.contextForGeneration(name, maxTextBytes, map[string]bool{"state": true, "history": true, "memory": true}, []string{"harnesses", "memory"}, "knowledge generation requires state or memory")
+func (s *Store) ContextForKnowledge(name string, options GenerationOptions) (GenerationSource, error) {
+	return s.contextForGeneration(name, options, map[string]bool{"state": true, "history": true, "memory": true}, []string{"harnesses", "memory"}, "knowledge generation requires state or memory")
 }
 
-func (s *Store) contextForGeneration(name string, maxTextBytes int64, allowedTypes map[string]bool, roots []string, typeError string) (GenerationSource, error) {
+func (s *Store) contextForGeneration(name string, options GenerationOptions, allowedTypes map[string]bool, roots []string, typeError string) (GenerationSource, error) {
 	manifest, err := s.Get(name)
 	if err != nil {
 		return GenerationSource{}, err
@@ -70,9 +131,19 @@ func (s *Store) contextForGeneration(name string, maxTextBytes int64, allowedTyp
 		}
 	}
 	sort.Strings(paths)
+	mode := GenerationInputNormalized
+	if options.Raw {
+		mode = GenerationInputRaw
+	}
+	sessions := map[string]bool{}
+	for _, session := range options.Sessions {
+		sessions[session] = true
+	}
+	matchedSessions := map[string]bool{}
 	var content bytes.Buffer
-	var textBytes int64
+	var textBytes, capturedBytes int64
 	var files []string
+	var sizes []GenerationFileSize
 	for _, filePath := range paths {
 		info, err := os.Stat(filePath)
 		if err != nil {
@@ -81,8 +152,17 @@ func (s *Store) contextForGeneration(name string, maxTextBytes int64, allowedTyp
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if maxTextBytes > 0 && textBytes+info.Size() > maxTextBytes {
-			return GenerationSource{}, fmt.Errorf("captured state exceeds generation limit of %d bytes", maxTextBytes)
+		relative, _ := filepath.Rel(contextRoot, filePath)
+		relative = filepath.ToSlash(relative)
+		if len(sessions) > 0 && strings.HasPrefix(relative, "harnesses/") {
+			session := generationSessionID(relative)
+			if !sessions[session] {
+				continue
+			}
+			matchedSessions[session] = true
+		}
+		if !options.Raw && skipForNormalizedGeneration(relative) {
+			continue
 		}
 		data, err := os.ReadFile(filePath)
 		if err != nil {
@@ -91,19 +171,64 @@ func (s *Store) contextForGeneration(name string, maxTextBytes int64, allowedTyp
 		if !utf8.Valid(data) {
 			continue
 		}
-		relative, _ := filepath.Rel(contextRoot, filePath)
-		fmt.Fprintf(&content, "\n--- %s ---\n", filepath.ToSlash(relative))
+		capturedBytes += info.Size()
+		if !options.Raw {
+			data = normalizeForGeneration(relative, data)
+		}
+		textBytes += int64(len(data))
+		sizes = append(sizes, GenerationFileSize{Path: relative, Bytes: int64(len(data))})
+		files = append(files, relative)
+		if options.MaxTextBytes > 0 && textBytes > options.MaxTextBytes {
+			// Keep measuring so the error reports the full size, but stop
+			// buffering text that will not be sent.
+			continue
+		}
+		fmt.Fprintf(&content, "\n--- %s ---\n", relative)
 		content.Write(data)
 		if len(data) > 0 && data[len(data)-1] != '\n' {
 			content.WriteByte('\n')
 		}
-		textBytes += int64(len(data))
-		files = append(files, filepath.ToSlash(relative))
+	}
+	for _, session := range options.Sessions {
+		if !matchedSessions[session] {
+			return GenerationSource{}, fmt.Errorf("session %s not found in %s", session, name)
+		}
+	}
+	if options.MaxTextBytes > 0 && textBytes > options.MaxTextBytes {
+		sort.SliceStable(sizes, func(i, j int) bool { return sizes[i].Bytes > sizes[j].Bytes })
+		if len(sizes) > 5 {
+			sizes = sizes[:5]
+		}
+		return GenerationSource{}, &GenerationLimitError{Context: name, InputMode: mode, TextBytes: textBytes, Limit: options.MaxTextBytes, Largest: sizes}
 	}
 	if content.Len() == 0 {
 		return GenerationSource{}, errors.New("state context has no readable captured files")
 	}
-	return GenerationSource{Name: name, Type: manifest.Type, Revision: revision, Content: content.String(), Files: files}, nil
+	var selected []string
+	if len(options.Sessions) > 0 {
+		selected = append(selected, options.Sessions...)
+		sort.Strings(selected)
+	}
+	return GenerationSource{
+		Name: name, Type: manifest.Type, Revision: revision, Content: content.String(), Files: files,
+		InputMode: mode, CapturedBytes: capturedBytes, TextBytes: textBytes, Sessions: selected,
+	}, nil
+}
+
+// generationSessionID returns the session a harness file belongs to: the
+// first path element under harnesses/HARNESS/{project,sessions}/ without its
+// extension. Claude keeps subagent and tool-result files in a directory named
+// after the session.
+func generationSessionID(relative string) string {
+	parts := strings.Split(relative, "/")
+	if len(parts) < 4 {
+		return ""
+	}
+	element := parts[3]
+	if len(parts) == 4 {
+		element = strings.TrimSuffix(element, path.Ext(element))
+	}
+	return element
 }
 
 func (s *Store) CreateDerivedMemory(name string, source GenerationSource, generator, memory string, transformationParameters ...map[string]string) (Manifest, error) {

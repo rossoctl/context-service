@@ -21,7 +21,7 @@ func TestKnowledgeSearchIncrementalUpdateAndPortability(t *testing.T) {
 	if err := os.WriteFile(stateFile, []byte("release Friday\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.ContextForKnowledge("state", 1024)
+	state, err := store.ContextForKnowledge("state", GenerationOptions{MaxTextBytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestKnowledgeSearchIncrementalUpdateAndPortability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	memorySource, err := store.ContextForKnowledge(memory.Name, 1024)
+	memorySource, err := store.ContextForKnowledge(memory.Name, GenerationOptions{MaxTextBytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestKnowledgeSearchIncrementalUpdateAndPortability(t *testing.T) {
 	if err := os.WriteFile(stateFile, []byte("release Monday\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changedState, err := store.ContextForKnowledge("state", 1024)
+	changedState, err := store.ContextForKnowledge("state", GenerationOptions{MaxTextBytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}

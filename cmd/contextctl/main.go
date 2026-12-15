@@ -1757,7 +1757,13 @@ Options:
   --name NAME           Memory context name (default SOURCE-memory)
   --agent NAME          claude or codex (default claude)
   --model NAME          Optional model override
-  --max-input BYTES     Maximum captured text bytes (default 2097152)
+  --session ID          Use only this captured session (repeatable)
+  --raw                 Send captured files unchanged instead of normalized transcripts
+  --max-input BYTES     Maximum text bytes sent, after normalization (default 2097152)
+
+By default transcripts are normalized: user and assistant text is kept, tool calls,
+tool results, and attachments are shortened, and thinking is dropped. All input is
+sent in one generator call, so raising --max-input does not split the work.
 `)
 			case "knowledge":
 				fmt.Print(`Usage: contextctl context derive knowledge --from NAME [--from NAME...] [options]
@@ -1767,7 +1773,11 @@ Options:
   --from NAME           Source state or memory context (repeatable)
   --agent NAME          claude or codex (default claude)
   --model NAME          Optional model override
-  --max-input BYTES     Maximum text bytes per source (default 2097152)
+  --raw                 Send captured files unchanged instead of normalized transcripts
+  --max-input BYTES     Maximum text bytes sent per source, after normalization (default 2097152)
+
+By default transcripts are normalized as for derive memory. Each source is sent in
+one generator call.
 `)
 			default:
 				fmt.Printf("Unknown derived context %q.\n", args[2])

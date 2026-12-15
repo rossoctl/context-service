@@ -23,7 +23,7 @@ func TestStateForGenerationAndCreateDerivedMemory(t *testing.T) {
 	if err := os.WriteFile(statePath, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	source, err := store.StateForGeneration("session", 1024)
+	source, err := store.StateForGeneration("session", GenerationOptions{MaxTextBytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestStateForGenerationRejectsWrongTypeAndLimit(t *testing.T) {
 	if _, err := store.Create("memory", "memory"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.StateForGeneration("memory", 1024); err == nil || !strings.Contains(err.Error(), "requires state") {
+	if _, err := store.StateForGeneration("memory", GenerationOptions{MaxTextBytes: 1024}); err == nil || !strings.Contains(err.Error(), "requires state") {
 		t.Fatalf("wrong type error = %v", err)
 	}
 	manifest, err := store.Create("state", "state")
@@ -84,7 +84,7 @@ func TestStateForGenerationRejectsWrongTypeAndLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "large.txt"), []byte("too large"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.StateForGeneration("state", 2); err == nil || !strings.Contains(err.Error(), "generation limit") {
+	if _, err := store.StateForGeneration("state", GenerationOptions{MaxTextBytes: 2}); err == nil || !strings.Contains(err.Error(), "generation limit") {
 		t.Fatalf("limit error = %v", err)
 	}
 }

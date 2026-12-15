@@ -26,7 +26,7 @@ func TestDeriveKnowledgeReusesUnchangedSourceRecords(t *testing.T) {
 	if err := os.WriteFile(stateFile, []byte("release Friday\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.StateForGeneration("state", 1024)
+	state, err := store.StateForGeneration("state", localcontext.GenerationOptions{MaxTextBytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}
