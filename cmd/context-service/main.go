@@ -58,18 +58,51 @@ func main() {
 		log.Print("no upload signing key file: upload tokens use a key generated at startup")
 	}
 
+	authenticator, err := loadAuthenticator()
+	if err != nil {
+		log.Fatal(err)
+	}
 	addr := envOr("CS_LISTEN_ADDR", ":8080")
 	server := &http.Server{
 		Addr: addr,
 		Handler: api.NewHandler(manager, api.Options{
 			ControlPlaneToken: os.Getenv("CS_CONTROL_PLANE_TOKEN"),
 			UploadSigningKey:  signingKey,
+			Authenticator:     authenticator,
 		}),
 		ReadHeaderTimeout: api.ReadHeaderTimeout,
 	}
 
 	log.Printf("context-service listening on %s (namespace=%s)", addr, config.Namespace)
 	log.Fatal(server.ListenAndServe())
+}
+
+// loadAuthenticator configures public /v1 authentication from CS_OIDC_* and CS_DEMO_TOKENS.
+func loadAuthenticator() (*api.TokenAuthenticator, error) {
+	demo, err := api.ParseDemoTokens(os.Getenv("CS_DEMO_TOKENS"))
+	if err != nil {
+		return nil, fmt.Errorf("CS_DEMO_TOKENS: %w", err)
+	}
+	authenticator, err := api.NewTokenAuthenticator(api.AuthConfig{
+		Issuer:       strings.TrimSpace(os.Getenv("CS_OIDC_ISSUER")), // exact iss value; Auth0 keeps a trailing slash
+		Audiences:    strings.Split(os.Getenv("CS_OIDC_AUDIENCE"), ","),
+		JWKSURL:      strings.TrimSpace(os.Getenv("CS_OIDC_JWKS_URL")),
+		SubjectClaim: os.Getenv("CS_OIDC_SUBJECT_CLAIM"),
+		DemoTokens:   demo,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if issuer := os.Getenv("CS_OIDC_ISSUER"); issuer != "" {
+		log.Printf("public API: verifying OIDC bearer tokens from %s", issuer)
+	}
+	if len(demo) > 0 {
+		log.Printf("public API: %d static demo tokens enabled (CS_DEMO_TOKENS); do not use in production", len(demo))
+	}
+	if !authenticator.Enabled() {
+		log.Print("public API: no CS_OIDC_ISSUER or CS_DEMO_TOKENS; only the control plane can call /v1")
+	}
+	return authenticator, nil
 }
 
 // loadUploadSigningKey returns nil, nil when path is empty or the file does not exist, so the

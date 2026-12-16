@@ -122,9 +122,9 @@ func (f *fakeManager) AccessContext(ctx context.Context, namespace, name string,
 func TestReadOnlySubjectCannotRegisterReadWriteConsumer(t *testing.T) {
 	body := bytes.NewBufferString(`{"kind":"agent","name":"reader","accessMode":"readWrite"}`)
 	request := httptest.NewRequest(http.MethodPut, "/v1/namespaces/team1/contexts/research/consumers", body)
-	request.Header.Set("X-Context-Subject", "agent:reader")
+	asSubject(request, "agent:reader")
 	response := httptest.NewRecorder()
-	NewHandler(&fakeManager{deniedPermission: contextresource.PermissionWrite}).ServeHTTP(response, request)
+	newTestHandler(&fakeManager{deniedPermission: contextresource.PermissionWrite}).ServeHTTP(response, request)
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -188,7 +188,7 @@ func TestListStorageClasses(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/v1/storage-classes", nil)
 	response := httptest.NewRecorder()
 
-	NewHandler(&fakeManager{}).ServeHTTP(response, request)
+	newTestHandler(&fakeManager{}).ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -219,7 +219,7 @@ func TestContextSnapshotLifecycleRoutes(t *testing.T) {
 		t.Run(test.method+" "+test.path, func(t *testing.T) {
 			request := httptest.NewRequest(test.method, test.path, bytes.NewBufferString(test.body))
 			response := httptest.NewRecorder()
-			NewHandler(&fakeManager{}).ServeHTTP(response, request)
+			newTestHandler(&fakeManager{}).ServeHTTP(response, request)
 			if response.Code != test.status || !bytes.Contains(response.Body.Bytes(), []byte(test.match)) {
 				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 			}
@@ -230,14 +230,14 @@ func TestContextSnapshotLifecycleRoutes(t *testing.T) {
 func TestContextQueryRoutes(t *testing.T) {
 	publish := httptest.NewRequest(http.MethodPut, "/v1/namespaces/team1/contexts/memory/query-index", bytes.NewBufferString(`{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","records":[]}`))
 	publishResponse := httptest.NewRecorder()
-	NewHandler(&fakeManager{}).ServeHTTP(publishResponse, publish)
+	newTestHandler(&fakeManager{}).ServeHTTP(publishResponse, publish)
 	if publishResponse.Code != http.StatusNoContent {
 		t.Fatalf("publish status = %d, body = %s", publishResponse.Code, publishResponse.Body.String())
 	}
 
 	query := httptest.NewRequest(http.MethodPost, "/v1/namespaces/team1/query", bytes.NewBufferString(`{"query":"release","contexts":["memory"]}`))
 	queryResponse := httptest.NewRecorder()
-	NewHandler(&fakeManager{}).ServeHTTP(queryResponse, query)
+	newTestHandler(&fakeManager{}).ServeHTTP(queryResponse, query)
 	if queryResponse.Code != http.StatusOK || !bytes.Contains(queryResponse.Body.Bytes(), []byte(`"id":"fact"`)) {
 		t.Fatalf("query status = %d, body = %s", queryResponse.Code, queryResponse.Body.String())
 	}
@@ -249,7 +249,7 @@ func TestCreateWorkspaceContext(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/v1/contexts", bytes.NewReader(body))
 	response := httptest.NewRecorder()
 
-	NewHandler(manager).ServeHTTP(response, request)
+	newTestHandler(manager).ServeHTTP(response, request)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -262,9 +262,9 @@ func TestCreateContextRecordsAuthenticatedOwner(t *testing.T) {
 	manager := &fakeManager{}
 	body := []byte(`{"name":"research","namespace":"team1","type":"state","storage":{"backend":"pvc","size":"1Gi","accessMode":"ReadWriteOnce"}}`)
 	request := httptest.NewRequest(http.MethodPost, "/v1/contexts", bytes.NewReader(body))
-	request.Header.Set("X-Context-Subject", "agent:researcher")
+	asSubject(request, "agent:researcher")
 	response := httptest.NewRecorder()
-	NewHandler(manager).ServeHTTP(response, request)
+	newTestHandler(manager).ServeHTTP(response, request)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -277,9 +277,9 @@ func TestUnauthorizedContextIsHiddenFromListAndGet(t *testing.T) {
 	manager := &fakeManager{deniedSubject: "outsider"}
 	for _, path := range []string{"/v1/namespaces/team1/contexts", "/v1/namespaces/team1/contexts/research"} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
-		request.Header.Set("X-Context-Subject", "agent:outsider")
+		asSubject(request, "agent:outsider")
 		response := httptest.NewRecorder()
-		NewHandler(manager).ServeHTTP(response, request)
+		newTestHandler(manager).ServeHTTP(response, request)
 		if path == "/v1/namespaces/team1/contexts" {
 			if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"items":[]`)) {
 				t.Fatalf("list status = %d, body = %s", response.Code, response.Body.String())
@@ -293,7 +293,7 @@ func TestUnauthorizedContextIsHiddenFromListAndGet(t *testing.T) {
 func TestDeleteInUseReturnsConflict(t *testing.T) {
 	request := httptest.NewRequest(http.MethodDelete, "/v1/namespaces/team1/contexts/research", nil)
 	response := httptest.NewRecorder()
-	NewHandler(&fakeManager{deleteErr: contextresource.ErrInUse}).ServeHTTP(response, request)
+	newTestHandler(&fakeManager{deleteErr: contextresource.ErrInUse}).ServeHTTP(response, request)
 	if response.Code != http.StatusConflict {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -306,7 +306,7 @@ func TestCreateContextAcceptsSupportedTypes(t *testing.T) {
 			body := []byte(`{"name":"research","namespace":"team1","type":"` + contextType + `","storage":{"backend":"pvc","size":"1Gi","accessMode":"ReadWriteOnce"}}`)
 			request := httptest.NewRequest(http.MethodPost, "/v1/contexts", bytes.NewReader(body))
 			response := httptest.NewRecorder()
-			NewHandler(manager).ServeHTTP(response, request)
+			newTestHandler(manager).ServeHTTP(response, request)
 			if response.Code != http.StatusCreated {
 				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 			}
@@ -321,7 +321,7 @@ func TestCreateContextRejectsUnknownType(t *testing.T) {
 	body := []byte(`{"name":"session","namespace":"team1","type":"session","storage":{"backend":"pvc","size":"1Gi","accessMode":"ReadWriteOnce"}}`)
 	request := httptest.NewRequest(http.MethodPost, "/v1/contexts", bytes.NewReader(body))
 	response := httptest.NewRecorder()
-	NewHandler(&fakeManager{}).ServeHTTP(response, request)
+	newTestHandler(&fakeManager{}).ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -330,7 +330,7 @@ func TestCreateContextRejectsUnknownType(t *testing.T) {
 func TestListContexts(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/v1/namespaces/team1/contexts", nil)
 	response := httptest.NewRecorder()
-	NewHandler(&fakeManager{}).ServeHTTP(response, request)
+	newTestHandler(&fakeManager{}).ServeHTTP(response, request)
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"name":"research"`)) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -341,7 +341,7 @@ func TestPublishContextRevision(t *testing.T) {
 	body := []byte(`{"id":"` + digest + `","createdAt":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","operation":"sync","producer":"contextctl"}`)
 	request := httptest.NewRequest(http.MethodPost, "/v1/namespaces/team1/contexts/research/revisions", bytes.NewReader(body))
 	response := httptest.NewRecorder()
-	NewHandler(&fakeManager{}).ServeHTTP(response, request)
+	newTestHandler(&fakeManager{}).ServeHTTP(response, request)
 	if response.Code != http.StatusCreated || !bytes.Contains(response.Body.Bytes(), []byte(digest)) {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -352,10 +352,45 @@ func TestSandboxPoolRoutesAreRemoved(t *testing.T) {
 		for _, path := range []string{"/v1/sandbox-pools", "/v1/sandbox-pools/review"} {
 			request := httptest.NewRequest(method, path, nil)
 			response := httptest.NewRecorder()
-			NewHandler(&fakeManager{}).ServeHTTP(response, request)
+			newTestHandler(&fakeManager{}).ServeHTTP(response, request)
 			if response.Code != http.StatusNotFound {
 				t.Fatalf("%s %s status = %d, want 404", method, path, response.Code)
 			}
 		}
 	}
+}
+
+// testAuthenticator accepts "Bearer test:kind:name" so handler tests can pick a subject.
+type testAuthenticator struct{}
+
+func (testAuthenticator) Authenticate(r *http.Request) (contextresource.Subject, bool) {
+	token, _ := bearerToken(r)
+	kind, name, ok := strings.Cut(strings.TrimPrefix(token, "test:"), ":")
+	if !strings.HasPrefix(token, "test:") || !ok {
+		return contextresource.Subject{}, false
+	}
+	return contextresource.Subject{Kind: kind, Name: name}, true
+}
+
+func asSubject(request *http.Request, subject string) {
+	request.Header.Set("Authorization", "Bearer test:"+subject)
+}
+
+// newTestHandler authenticates requests as user:tester unless the test picked a subject.
+func newTestHandler(manager interface {
+	contextresource.Manager
+	storageclass.Manager
+}, options ...Options) http.Handler {
+	var configured Options
+	if len(options) > 0 {
+		configured = options[0]
+	}
+	configured.Authenticator = testAuthenticator{}
+	handler := NewHandler(manager, configured)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			asSubject(r, "user:tester")
+		}
+		handler.ServeHTTP(w, r)
+	})
 }

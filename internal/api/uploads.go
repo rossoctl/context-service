@@ -196,9 +196,7 @@ func (h *handler) authorizeControlPlaneSubject(w http.ResponseWriter, r *http.Re
 		return contextresource.Subject{}, false
 	}
 	subject, ok := explicitRequestSubject(r)
-	if !ok || !validSubject(subject) ||
-		(subject.Kind == "service" && subject.Name == "context-service-admin") ||
-		(subject.Kind == "user" && subject.Name == "anonymous") {
+	if !ok || !validCallerSubject(subject) {
 		writeError(w, http.StatusBadRequest, "invalid_subject", "X-Context-Subject must contain a valid delegated kind:name")
 		return contextresource.Subject{}, false
 	}

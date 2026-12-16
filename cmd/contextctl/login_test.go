@@ -514,3 +514,15 @@ func TestLogoutRevokesRefreshToken(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenSubjectPrefersUsername(t *testing.T) {
+	if got := tokenSubject(fakeJWT(map[string]any{"sub": "1234", "preferred_username": "alice"})); got != "alice" {
+		t.Fatalf("got %q", got)
+	}
+	if got := tokenSubject(fakeJWT(map[string]any{"sub": "1234"})); got != "1234" {
+		t.Fatalf("got %q", got)
+	}
+	if got := tokenSubject("opaque"); got != "" {
+		t.Fatalf("got %q", got)
+	}
+}

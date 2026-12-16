@@ -17,10 +17,16 @@ export PATH="$PWD/bin:$PATH"
 
 ```sh
 make kind-up
-export CS_STORAGE_CLASS=local-path
+eval "$(hack/kind-quickstart.sh env)"
 
+contextctl whoami
 contextctl sc list
 ```
+
+The `env` step exports `CS_URL`, `CS_STORAGE_CLASS=local-path`, and a demo `CS_TOKEN` for
+`user:demo`; `contextctl whoami` prints the subject the service sees. Use
+`hack/kind-quickstart.sh env agent:reader` (or `token agent:reader`) to act as another demo
+subject. The NodePort and static tokens are demo-only; see [Authentication](authentication.md).
 
 ### Create a context
 
@@ -49,8 +55,8 @@ contextctl ctx delete demo
 make kind-down
 ```
 
-Context Service runs at `http://127.0.0.1:8080`. Run `make kind-smoke` to test the context
-lifecycle automatically.
+Context Service runs at `http://127.0.0.1:8080`, and every `/v1` call needs a token. Run
+`make kind-smoke` to test the context lifecycle automatically.
 
 ## Ready-made demo
 
@@ -59,6 +65,7 @@ Create several ready-to-explore examples and display them together:
 ```sh
 make kind-demo
 export PATH="$PWD/bin:$PATH"
+eval "$(hack/kind-quickstart.sh env)"
 contextctl status
 ```
 
@@ -102,6 +109,7 @@ set +a
 The local `.env` contains credentials and is ignored by Git. `.env.example` is safe to commit.
 
 If the gateway accepts OIDC tokens, set `CS_OIDC_ISSUER` instead of `CS_TOKEN` and run
-`contextctl login`. See [Signing in](sign-in.md).
+`contextctl login`. See [Signing in](sign-in.md) and [Authentication](authentication.md). Run
+`contextctl whoami` to check which subject the service derived from your credential.
 
 Run `contextctl help` or `contextctl help context` for all options and examples.

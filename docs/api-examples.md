@@ -5,26 +5,37 @@ such as [Moca](moca.md).
 
 ```sh
 export CS_URL=https://example.test/context-service
-export CS_TOKEN=replace-with-gateway-token
+export CS_TOKEN=replace-with-oidc-token
 ```
 
-The gateway authenticates the token and supplies the verified `X-Context-Subject` identity used by
-Context Service grants. The curl examples omit that deployment-specific identity injection. See
+Every `/v1` route except `PUT /v1/uploads/{id}` requires a bearer token; unauthenticated calls get
+`401`. Context Service derives the caller's subject from the token and ignores `X-Context-Subject`
+from ordinary callers. On the Kind quickstart, `eval "$(hack/kind-quickstart.sh env)"` sets both
+variables with a demo token. See [Authentication](authentication.md) and
 [Context access and consumers](context-access.md).
 
 ## Health
 
 ```sh
-curl --fail --silent --show-error \
-  -H "X-SH-Auth: $CS_TOKEN" \
-  "$CS_URL/healthz"
+curl --fail --silent --show-error "$CS_URL/healthz"
 ```
+
+## Who am I
+
+```sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $CS_TOKEN" \
+  "$CS_URL/v1/whoami"
+```
+
+Returns the subject derived from the token, for example
+`{"subject":"user:alice","kind":"user","name":"alice"}`. `contextctl whoami` prints the same.
 
 ## Create a context
 
 ```sh
 curl --fail --silent --show-error \
-  -H "X-SH-Auth: $CS_TOKEN" \
+  -H "Authorization: Bearer $CS_TOKEN" \
   -H "Content-Type: application/json" \
   -X POST "$CS_URL/v1/contexts" \
   -d '{
@@ -47,7 +58,7 @@ environment. Use `ReadWriteMany` when several Pods must mount the same context.
 
 ```sh
 curl --fail --silent --show-error \
-  -H "X-SH-Auth: $CS_TOKEN" \
+  -H "Authorization: Bearer $CS_TOKEN" \
   "$CS_URL/v1/namespaces/team1/contexts"
 ```
 
@@ -55,7 +66,7 @@ curl --fail --silent --show-error \
 
 ```sh
 curl --fail --silent --show-error \
-  -H "X-SH-Auth: $CS_TOKEN" \
+  -H "Authorization: Bearer $CS_TOKEN" \
   "$CS_URL/v1/namespaces/team1/contexts/shared-review"
 ```
 
@@ -63,7 +74,7 @@ curl --fail --silent --show-error \
 
 ```sh
 curl --fail --silent --show-error \
-  -H "X-SH-Auth: $CS_TOKEN" \
+  -H "Authorization: Bearer $CS_TOKEN" \
   -X DELETE "$CS_URL/v1/namespaces/team1/contexts/shared-review"
 ```
 

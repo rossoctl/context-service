@@ -27,10 +27,14 @@ type handler struct {
 	}
 	uploads *uploadCapabilities
 	signer  *uploadSigner
+	auth    Authenticator
 }
 
 type Options struct {
 	ControlPlaneToken string
+	// Authenticator verifies public /v1 callers. Nil rejects every public call that does not
+	// carry the control-plane token.
+	Authenticator Authenticator
 	// UploadSigningKey signs upload tokens (ES256). Nil means a key generated at
 	// startup, which a gateway caching the JWKS will not know after a restart.
 	UploadSigningKey *ecdsa.PrivateKey
@@ -48,40 +52,44 @@ func NewHandler(manager interface {
 	if err != nil {
 		panic(fmt.Sprintf("create upload signing key: %v", err))
 	}
-	h := &handler{manager: manager, uploads: newUploadCapabilities(strings.TrimSpace(configured.ControlPlaneToken)), signer: signer}
+	h := &handler{manager: manager, uploads: newUploadCapabilities(strings.TrimSpace(configured.ControlPlaneToken)), signer: signer, auth: configured.Authenticator}
+	if h.auth == nil {
+		h.auth = (*TokenAuthenticator)(nil)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /.well-known/jwks.json", h.uploadJWKS)
-	mux.HandleFunc("POST /v1/contexts", h.createContext)
+	mux.HandleFunc("POST /v1/contexts", h.authenticated(h.createContext))
 	mux.HandleFunc("POST /internal/v1/contexts", h.createTrustedContext)
 	mux.HandleFunc("DELETE /internal/v1/namespaces/{namespace}/contexts/{name}", h.deleteTrustedContext)
-	mux.HandleFunc("GET /v1/storage-classes", h.listStorageClasses)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts", h.listContexts)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}", h.getContext)
+	mux.HandleFunc("GET /v1/whoami", h.authenticated(h.whoami))
+	mux.HandleFunc("GET /v1/storage-classes", h.authenticated(h.listStorageClasses))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts", h.authenticated(h.listContexts))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}", h.authenticated(h.getContext))
 	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/upload-capabilities", h.issueContextUpload)
 	mux.HandleFunc("PUT /v1/uploads/{id}", h.uploadContext)
 	mux.HandleFunc("POST /internal/v1/namespaces/{namespace}/contexts/{name}/freeze", h.freezeContext)
 	mux.HandleFunc("GET /internal/v1/namespaces/{namespace}/contexts/{name}/revisions/{revision}/bundle", h.exportFrozenContext)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/revisions", h.listContextRevisions)
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/revisions", h.publishContextRevision)
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.createContextSnapshot)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.listContextSnapshots)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots/{snapshot}", h.getContextSnapshot)
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/clones", h.cloneContextSnapshot)
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/restore", h.restoreContextSnapshot)
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/retention", h.setContextRetention)
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/gc", h.garbageCollectContextSnapshots)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/capabilities", h.contextLifecycleCapabilities)
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/query-index", h.publishContextQueryIndex)
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/query", h.queryContexts)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/grants", h.listContextGrants)
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/grants", h.setContextGrant)
-	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}/grants", h.revokeContextGrant)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/consumers", h.listContextConsumers)
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/consumers", h.attachContextConsumer)
-	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}/consumers", h.detachContextConsumer)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/audit", h.listContextAudit)
-	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}", h.deleteContext)
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/revisions", h.authenticated(h.listContextRevisions))
+	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/revisions", h.authenticated(h.publishContextRevision))
+	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.authenticated(h.createContextSnapshot))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.authenticated(h.listContextSnapshots))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots/{snapshot}", h.authenticated(h.getContextSnapshot))
+	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/clones", h.authenticated(h.cloneContextSnapshot))
+	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/restore", h.authenticated(h.restoreContextSnapshot))
+	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/retention", h.authenticated(h.setContextRetention))
+	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/gc", h.authenticated(h.garbageCollectContextSnapshots))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/capabilities", h.authenticated(h.contextLifecycleCapabilities))
+	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/query-index", h.authenticated(h.publishContextQueryIndex))
+	mux.HandleFunc("POST /v1/namespaces/{namespace}/query", h.authenticated(h.queryContexts))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/grants", h.authenticated(h.listContextGrants))
+	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/grants", h.authenticated(h.setContextGrant))
+	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}/grants", h.authenticated(h.revokeContextGrant))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/consumers", h.authenticated(h.listContextConsumers))
+	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/consumers", h.authenticated(h.attachContextConsumer))
+	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}/consumers", h.authenticated(h.detachContextConsumer))
+	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/audit", h.authenticated(h.listContextAudit))
+	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}", h.authenticated(h.deleteContext))
 	return mux
 }
 
@@ -394,11 +402,13 @@ func (h *handler) deleteContextAs(w http.ResponseWriter, r *http.Request, subjec
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// requestSubject returns the subject that h.authenticated verified for this request.
 func requestSubject(r *http.Request) contextresource.Subject {
-	if subject, ok := explicitRequestSubject(r); ok {
-		return subject
+	subject, ok := r.Context().Value(subjectKey{}).(contextresource.Subject)
+	if !ok {
+		panic("requestSubject called on a route without h.authenticated")
 	}
-	return contextresource.Subject{Kind: "user", Name: "anonymous"}
+	return subject
 }
 
 func explicitRequestSubject(r *http.Request) (contextresource.Subject, bool) {

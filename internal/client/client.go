@@ -42,6 +42,15 @@ func (c *Client) Health(ctx context.Context) error {
 	return c.do(ctx, http.MethodGet, "/healthz", nil, nil)
 }
 
+// WhoAmI returns the subject the service derived from this client's credentials.
+func (c *Client) WhoAmI(ctx context.Context) (string, error) {
+	var result struct {
+		Subject string `json:"subject"`
+	}
+	err := c.do(ctx, http.MethodGet, "/v1/whoami", nil, &result)
+	return result.Subject, err
+}
+
 func (c *Client) ListStorageClasses(ctx context.Context) ([]storageclass.Resource, error) {
 	var result storageclass.List
 	err := c.do(ctx, http.MethodGet, "/v1/storage-classes", nil, &result)

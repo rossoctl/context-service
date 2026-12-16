@@ -10,6 +10,10 @@ readonly HOST_PORT="${CONTEXT_SERVICE_PORT:-8080}"
 IMAGE="context-service:kind-$(date -u +%Y%m%d%H%M%S)-$$"
 readonly IMAGE
 readonly NAMESPACE="context-service"
+readonly DEMO_TOKENS_SECRET="context-service-demo-tokens"
+# Static bearer tokens for these subjects are generated once per cluster (demo only).
+readonly DEMO_SUBJECTS=(user:demo user:owner agent:reader agent:writer agent:outsider)
+readonly DEFAULT_DEMO_SUBJECT="user:demo"
 readonly LOCAL_PATH_VERSION="v0.0.37"
 readonly LOCAL_PATH_MANIFEST="https://raw.githubusercontent.com/rancher/local-path-provisioner/${LOCAL_PATH_VERSION}/deploy/local-path-storage.yaml"
 
@@ -18,13 +22,16 @@ DOCKER_BUILD_FLAGS=${DOCKER_BUILD_FLAGS:-""}
 
 usage() {
   cat <<'EOF'
-Usage: hack/kind-quickstart.sh [up|demo|demo-clean|smoke|down]
+Usage: hack/kind-quickstart.sh [up|demo|demo-clean|smoke|env [SUBJECT]|token [SUBJECT]|down]
 
   up      Create or reuse a Kind cluster and deploy Context Service.
   demo    Create example contexts, mount them in a Pod, then show their status.
   demo-clean
           Delete the example resources but keep the Kind cluster.
-  smoke   Verify storage discovery and a complete context PVC lifecycle.
+  smoke   Verify authentication, storage discovery, and a context PVC lifecycle.
+  env     Print CS_URL and CS_TOKEN exports for a demo subject (default user:demo):
+            eval "$(hack/kind-quickstart.sh env)"
+  token   Print the demo token for SUBJECT (default user:demo).
   down    Delete the quickstart Kind cluster.
 
 Environment:
@@ -109,16 +116,58 @@ up() {
   kubectl_kind apply -f "$ROOT_DIR/deploy/context-service.yaml"
   kubectl_kind -n "$NAMESPACE" set image deployment/context-service \
     context-service="$IMAGE"
+  ensure_demo_tokens
+  kubectl_kind -n "$NAMESPACE" set env deployment/context-service --from="secret/$DEMO_TOKENS_SECRET"
+  # Demo only: a NodePort exposes the API on the node, and static demo tokens never expire.
+  # Production deployments keep the ClusterIP Service and use CS_OIDC_ISSUER (docs/authentication.md).
   kubectl_kind -n "$NAMESPACE" patch service context-service --type merge \
-    --patch '{"spec":{"type":"NodePort","ports":[{"name":"http","port":8080,"targetPort":"http","nodePort":30080}]}}'
+    --patch '{"metadata":{"labels":{"context.rossoctl.io/demo-only":"true"},"annotations":{"context.rossoctl.io/demo-only":"NodePort for the Kind quickstart; do not use in production"}},"spec":{"type":"NodePort","ports":[{"name":"http","port":8080,"targetPort":"http","nodePort":30080}]}}'
   kubectl_kind -n "$NAMESPACE" rollout status deployment/context-service --timeout=2m
   wait_for_http "http://127.0.0.1:${HOST_PORT}/healthz" >/dev/null
 
-  echo "Context Service is ready at http://127.0.0.1:${HOST_PORT}"
+  echo "Context Service is ready at http://127.0.0.1:${HOST_PORT} (demo-only NodePort)"
+  echo "Point contextctl at it with: eval \"\$(hack/kind-quickstart.sh env)\""
+}
+
+random_token() {
+  od -An -tx1 -N24 /dev/urandom | tr -d ' \n'
+}
+
+# ensure_demo_tokens creates the demo token Secret once and keeps it across 'up' runs.
+ensure_demo_tokens() {
+  local entries=() subject
+  if kubectl_kind -n "$NAMESPACE" get secret "$DEMO_TOKENS_SECRET" >/dev/null 2>&1; then
+    return
+  fi
+  for subject in "${DEMO_SUBJECTS[@]}"; do
+    entries+=("${subject}=$(random_token)")
+  done
+  kubectl_kind -n "$NAMESPACE" create secret generic "$DEMO_TOKENS_SECRET" \
+    --from-literal=CS_DEMO_TOKENS="$(IFS=,; echo "${entries[*]}")" >/dev/null
+  kubectl_kind -n "$NAMESPACE" label secret "$DEMO_TOKENS_SECRET" context.rossoctl.io/demo-only=true >/dev/null
+}
+
+demo_token() {
+  local subject="${1:-$DEFAULT_DEMO_SUBJECT}" entries token
+  entries="$(kubectl_kind -n "$NAMESPACE" get secret "$DEMO_TOKENS_SECRET" \
+    -o jsonpath='{.data.CS_DEMO_TOKENS}' | base64 --decode)"
+  token="$(tr ',' '\n' <<<"$entries" | sed -n "s/^${subject}=//p")"
+  if [[ -z "$token" ]]; then
+    echo "no demo token for $subject; known subjects: ${DEMO_SUBJECTS[*]}" >&2
+    return 1
+  fi
+  printf '%s\n' "$token"
+}
+
+print_env() {
+  local token
+  token="$(demo_token "${1:-}")"
+  printf 'export CS_URL=%q\nexport CS_TOKEN=%q\nexport CS_STORAGE_CLASS=local-path\n' \
+    "http://127.0.0.1:${HOST_PORT}" "$token"
 }
 
 contextctl_demo() {
-  CS_URL="http://127.0.0.1:${HOST_PORT}" CS_STORAGE_CLASS=local-path \
+  CS_URL="http://127.0.0.1:${HOST_PORT}" CS_TOKEN="$(demo_token)" CS_STORAGE_CLASS=local-path \
     "$ROOT_DIR/bin/contextctl" "$@"
 }
 
@@ -216,8 +265,26 @@ smoke() {
   fi
 
   wait_for_http "$endpoint/healthz" >/dev/null
+  local token auth status
+  token="$(demo_token)"
+  auth="Authorization: Bearer $token"
+
+  # The public API refuses callers without a token, and ignores a forged subject header.
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 2 --max-time 10 \
+    --header 'X-Context-Subject: user:owner' "$endpoint/v1/storage-classes")"
+  if [[ "$status" != "401" ]]; then
+    echo "unauthenticated request returned $status, want 401" >&2
+    exit 1
+  fi
   response="$(curl --silent --show-error --fail --connect-timeout 2 --max-time 10 \
-    "$endpoint/v1/storage-classes")"
+    --header "$auth" --header 'X-Context-Subject: user:owner' "$endpoint/v1/whoami")"
+  if ! grep -q "\"subject\":\"$DEFAULT_DEMO_SUBJECT\"" <<<"$response"; then
+    echo "whoami returned an unexpected subject: $response" >&2
+    exit 1
+  fi
+
+  response="$(curl --silent --show-error --fail --connect-timeout 2 --max-time 10 \
+    --header "$auth" "$endpoint/v1/storage-classes")"
   if ! grep -q '"name":"local-path"' <<<"$response"; then
     echo "local-path StorageClass was not returned: $response" >&2
     exit 1
@@ -225,14 +292,14 @@ smoke() {
 
   cleanup_smoke() {
     kubectl_kind -n "$NAMESPACE" delete pod "$consumer_name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-    curl --silent --show-error --connect-timeout 2 --max-time 10 --request DELETE \
+    curl --silent --show-error --connect-timeout 2 --max-time 10 --request DELETE --header "$auth" \
       "$endpoint/v1/namespaces/$NAMESPACE/contexts/$context_name" >/dev/null 2>&1 || true
   }
   trap cleanup_smoke EXIT
 
   response="$(curl --silent --show-error --fail \
     --connect-timeout 2 --max-time 10 \
-    --header 'Content-Type: application/json' \
+    --header "$auth" --header 'Content-Type: application/json' \
     --data "{\"name\":\"$context_name\",\"namespace\":\"$NAMESPACE\",\"type\":\"workspace\",\"storage\":{\"backend\":\"pvc\",\"size\":\"128Mi\",\"accessMode\":\"ReadWriteOnce\",\"storageClass\":\"local-path\"}}" \
     "$endpoint/v1/contexts")"
   if ! grep -q "\"name\":\"$context_name\"" <<<"$response"; then
@@ -264,14 +331,14 @@ EOF
   kubectl_kind -n "$NAMESPACE" wait --for=jsonpath='{.status.phase}'=Bound "pvc/context-$context_name" --timeout=2m
 
   response="$(curl --silent --show-error --fail --connect-timeout 2 --max-time 10 \
-    "$endpoint/v1/namespaces/$NAMESPACE/contexts/$context_name")"
+    --header "$auth" "$endpoint/v1/namespaces/$NAMESPACE/contexts/$context_name")"
   if ! grep -q '"status":"ready"' <<<"$response"; then
     echo "context did not become ready: $response" >&2
     exit 1
   fi
 
   kubectl_kind -n "$NAMESPACE" delete pod "$consumer_name" --wait=true >/dev/null
-  curl --silent --show-error --fail --connect-timeout 2 --max-time 10 --request DELETE \
+  curl --silent --show-error --fail --connect-timeout 2 --max-time 10 --request DELETE --header "$auth" \
     "$endpoint/v1/namespaces/$NAMESPACE/contexts/$context_name" >/dev/null
   kubectl_kind -n "$NAMESPACE" wait --for=delete "pvc/context-$context_name" --timeout=2m
 
@@ -290,6 +357,8 @@ case "${1:-up}" in
   demo) demo ;;
   demo-clean) demo_clean ;;
   smoke) smoke ;;
+  env) print_env "${2:-}" ;;
+  token) demo_token "${2:-}" ;;
   down) down ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

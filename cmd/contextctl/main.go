@@ -34,6 +34,7 @@ Concepts:
 
 Commands:
   health                Check the service
+  whoami                Show the identity the service sees for you
   status                Show Context Service and Kubernetes resources
   storage-class COMMAND Discover Kubernetes storage classes (alias: sc)
   context COMMAND       Create, list, show, or delete named contexts (alias: ctx)
@@ -50,12 +51,12 @@ Quick start:
 
 Environment:
   CS_URL                 Service URL (default http://localhost:8080)
-  CS_TOKEN               Gateway token for public access (overrides "contextctl login")
+  CS_TOKEN               Bearer or gateway token (overrides "contextctl login")
   CS_OIDC_ISSUER         OIDC issuer URL for login
   CS_OIDC_CLIENT_ID      OIDC client ID for login (default contextctl)
   CS_OIDC_SCOPE          Scopes for login (default openid)
   CS_OIDC_AUDIENCE       API audience for login, for providers that need one
-  CS_SUBJECT             Authenticated identity as kind:name (default user:anonymous)
+  CS_SUBJECT             Delegated kind:name; ignored unless the caller is the control plane
   CS_NAMESPACE           Default context namespace (default context-service)
   CS_STORAGE_CLASS       Default storage class for create
   CS_CONTEXT_HOME        Local context directory (default ~/.contexts)
@@ -104,6 +105,13 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Println("ok")
+		return nil
+	case "whoami":
+		subject, err := c.WhoAmI(context.Background())
+		if err != nil {
+			return err
+		}
+		fmt.Println(subject)
 		return nil
 	case "status":
 		return showStatus(c, args[1:])
@@ -1849,6 +1857,8 @@ Options:
 		}
 	case "health":
 		fmt.Print("Usage: contextctl health\n")
+	case "whoami":
+		fmt.Print("Usage: contextctl whoami\n\nShow the subject Context Service derived from your token (CS_TOKEN or \"contextctl login\").\n")
 	case "status":
 		fmt.Print("Usage: contextctl status [--namespace NAME] [--json]\n")
 	case "login":

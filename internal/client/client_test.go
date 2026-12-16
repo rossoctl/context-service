@@ -221,3 +221,17 @@ func TestLooksLikeJWT(t *testing.T) {
 		}
 	}
 }
+
+func TestWhoAmI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/whoami" || r.Header.Get("Authorization") != "Bearer a.b.c" {
+			t.Fatalf("unexpected request: %s %s %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`{"subject":"user:alice","kind":"user","name":"alice"}`))
+	}))
+	defer server.Close()
+	subject, err := New(server.URL, "a.b.c", nil).WhoAmI(context.Background())
+	if err != nil || subject != "user:alice" {
+		t.Fatalf("subject = %q, err = %v", subject, err)
+	}
+}
