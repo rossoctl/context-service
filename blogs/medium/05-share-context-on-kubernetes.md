@@ -36,7 +36,7 @@ user:alice
 
 `env` prints three exports: `CS_URL`, Alice's `CS_TOKEN`, and `CS_STORAGE_CLASS=local-path`, which makes new PVCs use the local-path provisioner the cluster installs.
 
-If `env` says `no demo token for user:alice`, your quickstart cluster is from an older checkout, from before Alice and Bob had tokens. Recreate it with `make kind-down` and `make kind-up`.
+If `env` says `no demo token for user:alice`, your quickstart cluster has no Alice or Bob token. Recreate it with `make kind-down` and `make kind-up`.
 
 On a real cluster, you run `contextctl login` instead, and your identity comes from your identity provider's token. Nothing you set yourself can change who you are. The service ignores a subject header from you. Only Moca, which holds the control-plane token, can act for another user.
 
