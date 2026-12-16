@@ -12,7 +12,9 @@ readonly KUBE_CONTEXT="kind-${CLUSTER_NAME}"
 readonly HOST_PORT="${CONTEXT_SERVICE_PORT:-8080}"
 readonly ENDPOINT="http://127.0.0.1:${HOST_PORT}"
 readonly NAMESPACE="context-service"
-readonly SUBJECT="user:upload-e2e"
+# A quickstart demo subject: Moca-style calls delegate to it, and contextctl
+# authenticates as it with its demo token.
+readonly SUBJECT="user:demo"
 readonly CONTEXT_NAME="upload-e2e-$$"
 readonly CONSUMER_POD="upload-e2e-consumer-$$"
 readonly CONTEXTCTL="${CONTEXTCTL:-$ROOT_DIR/bin/contextctl}"
@@ -20,6 +22,7 @@ readonly CONTEXTCTL="${CONTEXTCTL:-$ROOT_DIR/bin/contextctl}"
 WORK="$(mktemp -d)"
 readonly WORK
 TOKEN=""
+DEMO_TOKEN=""
 HTTP_STATUS=""
 BODY=""
 
@@ -65,7 +68,7 @@ expect_status() {
 
 contextctl_e2e() {
   env -u HTTPS_PROXY -u https_proxy \
-    CS_URL="$ENDPOINT" CS_TOKEN="$TOKEN" CS_SUBJECT="$SUBJECT" CS_NAMESPACE="$NAMESPACE" \
+    CS_URL="$ENDPOINT" CS_TOKEN="$DEMO_TOKEN" CS_NAMESPACE="$NAMESPACE" \
     CS_CONTEXT_HOME="$WORK/home" KUBECONFIG="$WORK/kubeconfig" "$CONTEXTCTL" "$@"
 }
 
@@ -131,6 +134,8 @@ main() {
   # contextctl sync uses kubectl directly; give it this cluster only.
   kind get kubeconfig --name "$CLUSTER_NAME" >"$WORK/kubeconfig"
   ensure_control_plane_token
+  DEMO_TOKEN="$(KIND_CLUSTER_NAME="$CLUSTER_NAME" "$ROOT_DIR/hack/kind-quickstart.sh" token "$SUBJECT")" ||
+    fail "no demo token for $SUBJECT; run 'make kind-up' to create the demo token Secret"
 
   step "Pack a workspace bundle"
   mkdir -p "$WORK/src/bin" "$WORK/home"

@@ -103,7 +103,8 @@ kubelet's pull error and a hint to set these variables.
 
 `make kind-upload-e2e` creates or reuses the quickstart cluster and runs
 [`hack/kind-upload-e2e.sh`](../hack/kind-upload-e2e.sh). The script creates the
-`context-service-control-plane` Secret if it is missing, then uploads a packed bundle, reads it as a
+`context-service-control-plane` Secret if it is missing and acts for the quickstart's `user:demo`:
+delegated control-plane calls name that subject, and `contextctl` uses its demo token. It uploads a packed bundle, reads it as a
 non-root consumer through a read-only mount, freezes it, and exports it. It also checks that an
 invalid bundle, a reused capability, a new capability after freeze, and a sync push to the frozen
 Context are all rejected. Set `KIND_CLUSTER_NAME` and `CONTEXT_SERVICE_PORT` to use another cluster.
