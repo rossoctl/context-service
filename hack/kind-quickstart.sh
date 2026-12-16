@@ -115,8 +115,8 @@ up() {
   kubectl_kind apply -f "$ROOT_DIR/deploy/kind/namespace.yaml"
   kubectl_kind apply -f "$ROOT_DIR/deploy/context-service.yaml"
   kubectl_kind apply -f "$ROOT_DIR/deploy/context-service-admission-policy.yaml"
-  # Earlier releases bound namespaced permissions cluster-wide; apply does not
-  # remove them.
+  # Remove any cluster-wide grant of the namespaced permissions; apply does not
+  # delete objects that are no longer in the manifest.
   kubectl_kind delete clusterrolebinding,clusterrole context-service-workspaces --ignore-not-found >/dev/null
   kubectl_kind -n "$NAMESPACE" set image deployment/context-service \
     context-service="$IMAGE"

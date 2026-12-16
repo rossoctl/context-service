@@ -20,7 +20,9 @@ namespaces.
   is a ValidatingAdmissionPolicy (Kubernetes 1.30+). It lets the `context-service` ServiceAccount
   create only helper-shaped Pods: the helper labels, one container, a digest-pinned image, no
   service-account token, no host namespaces, non-root, and one PVC volume. With the policy
-  installed, `CS_UPLOAD_IMAGE` must be a digest reference.
+  installed, `CS_UPLOAD_IMAGE` must be a digest reference. The policy matches the ServiceAccount
+  `system:serviceaccount:context-service:context-service`. If you deploy to another namespace,
+  change that name in the policy, or it does not apply.
 
 Context Service cannot create or exec into Pods outside its managed namespaces, and it cannot read
 Secrets anywhere.
@@ -48,14 +50,13 @@ Secrets anywhere.
 To remove a namespace, drop it from `CS_MANAGED_NAMESPACES` and delete the RoleBinding. Contexts
 that already exist there stay in place, but the API no longer serves them.
 
-## Upgrading from a cluster-wide deployment
+## Remove the cluster-wide binding
 
-Earlier manifests bound the `context-service-workspaces` ClusterRole cluster-wide.
-`kubectl apply` does not delete it, so remove it after you apply the new manifest:
+If your cluster has a `context-service-workspaces` ClusterRole and ClusterRoleBinding, they grant
+the namespaced permissions in every namespace. `kubectl apply` does not delete them. First add every
+namespace that holds Contexts to `CS_MANAGED_NAMESPACES` and give each one the RoleBinding, then
+delete them:
 
 ```bash
 kubectl delete clusterrolebinding,clusterrole context-service-workspaces --ignore-not-found
 ```
-
-Before you do, add every namespace that already holds Contexts to `CS_MANAGED_NAMESPACES`, and give
-each one the RoleBinding.
