@@ -61,29 +61,27 @@ This is the same backup worker as post 3, with a different target:
 ```console
 $ contextctl ctx backup start agent-notes --to pvc://context-service/agent-notes-cloud
 Backup started for agent-notes → pvc://context-service/agent-notes-cloud
-Every 5m0s · pid 99024
+Every 5m0s · pid 27083
 ```
 
-The target is `pvc://NAMESPACE/CONTEXT`. A context backs up to one target at a time. If the S3 backup from post 3 is still running, `backup start` says so. Stop it first with `contextctl ctx backup stop agent-notes`.
+The target is `pvc://NAMESPACE/CONTEXT`. A context backs up to one target at a time. If the S3 backup from post 3 is still running, `backup start` says `backup is already running`. Stop it first with `contextctl ctx backup stop agent-notes`.
 
-Now ask Claude one more thing in the project. Each finished response lands in the cluster a few seconds later. The first push binds the PVC, so it takes a little longer.
-
-<!-- TODO(#77): switching an existing backup to a new target doesn't push the current revision until the next capture (cmd/contextctl/backup.go:294 compares against the old target's status). If that's fixed before publishing, drop "ask Claude one more thing". -->
+The worker pushes the current revision to the new target right away. The first push binds the PVC, so it takes a few seconds. After that, each finished Claude response lands in the cluster a few seconds later.
 
 ```console
 $ contextctl ctx backup status agent-notes
 agent-notes  Running · every 5m0s
 └── pvc://context-service/agent-notes-cloud
-    last attempt  2026-12-15T10:57:31-07:00
-    last success  2026-12-15T10:57:31-07:00 · 1 files · 1.7 KiB
-    revision      f02cd6a6110633075ec1f9004663f9dc34ad3c5d743c55fb2acc86d6f14ed20b
+    last attempt  2026-12-15T16:25:51-07:00
+    last success  2026-12-15T16:26:04-07:00 · 1 files · 811.8 KiB
+    revision      a7d07f51e3b273328144628466a326e566147c84829bb311c138a974e75ff771
     log           /Users/you/.contexts/agent-notes/.backup/backup.log
 $ contextctl ctx revisions agent-notes-cloud --backend pvc
 REVISIONS (1)
-f02cd6a61106  capture · claude · 2026-12-15T17:57:27Z · current
+a7d07f51e3b2  capture · claude · 2026-12-15T23:15:25Z · current
 ```
 
-The cluster's revision matches the local one, down to who made it and when.
+The cluster's revision matches the local one, down to who made it and when. It's the same revision post 3 restored from S3.
 
 ## Grant Bob access
 
@@ -105,12 +103,12 @@ $ export PATH="$HOME/.local/bin:$PATH" KUBECONFIG=$HOME/.kube/config
 $ export HOME=$(mktemp -d) CS_SUBJECT=user:bob
 $ mkdir -p ~/projects/agent-notes && cd ~/projects/agent-notes
 $ contextctl ctx sync pull agent-notes-cloud --name agent-notes
-Downloading 100%  ...
+Downloading 100%  206.0 KiB / 206.0 KiB  1.5 MiB/s  00:00
 Synced pvc/context-agent-notes-cloud in namespace context-service to local context agent-notes
 agent-notes  ready · state · filesystem
 └── path  /var/folders/.../.contexts/agent-notes
-    └── revision  f02cd6a61106
-    └── Claude  1 sessions · 1.7 KiB
+    └── revision  a7d07f51e3b2
+    └── Claude  1 sessions · 811.8 KiB
 ```
 
 Same revision as Alice's. Pull checks the bundle against its hash before it imports anything, and it won't replace a context that already exists.
@@ -124,7 +122,7 @@ Sessions: 1
 Next:     cd /var/folders/.../projects/agent-notes && claude --resume
 ```
 
-Before the grant, the same pull fails with `context resource not found`, the same error as for a context that doesn't exist.
+Before the grant, the same pull fails with `get remote context agent-notes-cloud: context resource not found`, the same error as for a context that doesn't exist.
 
 ## Things to know
 
