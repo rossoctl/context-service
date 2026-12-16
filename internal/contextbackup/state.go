@@ -19,16 +19,19 @@ type Config struct {
 }
 
 type Status struct {
-	Version             int       `json:"version"`
-	PID                 int       `json:"pid,omitempty"`
-	Running             bool      `json:"running"`
-	LastAttempt         time.Time `json:"lastAttempt,omitempty"`
-	LastSuccess         time.Time `json:"lastSuccess,omitempty"`
-	SourceRevision      string    `json:"sourceRevision,omitempty"`
-	Files               int       `json:"files,omitempty"`
-	Bytes               int64     `json:"bytes,omitempty"`
-	LastError           string    `json:"lastError,omitempty"`
-	ConsecutiveFailures int       `json:"consecutiveFailures,omitempty"`
+	Version     int       `json:"version"`
+	PID         int       `json:"pid,omitempty"`
+	Running     bool      `json:"running"`
+	LastAttempt time.Time `json:"lastAttempt,omitempty"`
+	LastSuccess time.Time `json:"lastSuccess,omitempty"`
+	// Target is the backup target that LastSuccess and SourceRevision refer
+	// to. A status for another target says nothing about this one.
+	Target              string `json:"target,omitempty"`
+	SourceRevision      string `json:"sourceRevision,omitempty"`
+	Files               int    `json:"files,omitempty"`
+	Bytes               int64  `json:"bytes,omitempty"`
+	LastError           string `json:"lastError,omitempty"`
+	ConsecutiveFailures int    `json:"consecutiveFailures,omitempty"`
 }
 
 func NewConfig(target string, interval, debounce time.Duration) Config {

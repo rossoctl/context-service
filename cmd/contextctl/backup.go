@@ -185,6 +185,9 @@ func showBackupStatus(args []string) error {
 		return err
 	}
 	status.Running = processRunning(status.PID)
+	// Show only results for the configured target. Until the worker runs,
+	// the status may still describe the previous one.
+	status = statusForTarget(status, config.Target)
 	if *jsonOutput {
 		value := struct {
 			Name   string               `json:"name"`
@@ -249,6 +252,7 @@ func runBackup(c *client.Client, args []string) error {
 	defer os.Remove(lockPath)
 
 	status, _ := contextbackup.LoadStatus(manifest.Path)
+	status = statusForTarget(status, config.Target)
 	status.PID = os.Getpid()
 	status.Running = true
 	_ = contextbackup.SaveStatus(manifest.Path, status)
@@ -289,6 +293,7 @@ func runBackup(c *client.Client, args []string) error {
 }
 
 func backupAttempt(ctx context.Context, c *client.Client, store *localcontext.Store, name string, config contextbackup.Config, status contextbackup.Status) contextbackup.Status {
+	status = statusForTarget(status, config.Target)
 	status.LastAttempt = time.Now().UTC()
 	revision, err := store.Revision(name)
 	if err == nil && revision.Digest != status.SourceRevision {
@@ -303,6 +308,25 @@ func backupAttempt(ctx context.Context, c *client.Client, store *localcontext.St
 	status.SourceRevision = revision.Digest
 	status.Files = revision.Files
 	status.Bytes = revision.Bytes
+	status.LastError = ""
+	status.ConsecutiveFailures = 0
+	return status
+}
+
+// statusForTarget drops what status says about earlier backups when they
+// went to a different target, so the first attempt pushes the current
+// revision to the new one. Status files written before Target existed are
+// treated the same way, which costs one extra push.
+func statusForTarget(status contextbackup.Status, target string) contextbackup.Status {
+	if status.Target == target {
+		return status
+	}
+	status.Target = target
+	status.LastAttempt = time.Time{}
+	status.LastSuccess = time.Time{}
+	status.SourceRevision = ""
+	status.Files = 0
+	status.Bytes = 0
 	status.LastError = ""
 	status.ConsecutiveFailures = 0
 	return status
