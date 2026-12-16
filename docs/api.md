@@ -147,6 +147,9 @@ later, Context Service aborts the connection, so a partial bundle never looks li
 Successful sync publishes a content-addressed revision containing its creation time, producer,
 source revisions, transformation parameters, and file totals. `GET .../revisions` returns the
 ordered history without mounting the PVC. See [Context revisions and provenance](context-revisions.md).
+Once a Context is frozen, `GET` on the Context returns `frozenRevision`, and sync push and
+revision publication return `409 context_frozen`. `contextctl ctx sync push` checks this before
+it touches the PVC.
 
 ## Validation and errors
 

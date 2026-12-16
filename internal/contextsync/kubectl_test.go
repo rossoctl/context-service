@@ -170,6 +170,48 @@ func TestPushRejectsChecksumMismatchAndRemovesIncomingFile(t *testing.T) {
 	}
 }
 
+func TestPushGuardFailureLeavesCurrentUntouched(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "demo.context")
+	content := []byte("portable context")
+	if err := os.WriteFile(bundle, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(content)
+	published, cleaned, guarded := false, false, false
+	transport := NewKubectl("kubectl", "busybox:test")
+	transport.SetPublishGuard(func(context.Context) error {
+		guarded = true
+		return errors.New("remote context demo is frozen")
+	})
+	transport.run = func(_ context.Context, args []string, stdin io.Reader, stdout, _ io.Writer) error {
+		if stdin != nil {
+			_, _ = io.Copy(io.Discard, stdin)
+		}
+		if contains(args, "sha256sum") {
+			_, _ = io.WriteString(stdout, hex.EncodeToString(sum[:])+"  incoming.context\n")
+		}
+		for _, arg := range args {
+			if strings.Contains(arg, "mv ") && strings.Contains(arg, remoteCurrent) {
+				published = true
+			}
+		}
+		if contains(args, "rm") {
+			cleaned = true
+		}
+		return nil
+	}
+	err := transport.Push(context.Background(), "team1", "context-demo", bundle)
+	if err == nil || !strings.Contains(err.Error(), "frozen") {
+		t.Fatalf("Push error = %v, want guard error", err)
+	}
+	if !guarded || published {
+		t.Fatalf("guarded=%v published=%v; the guard must run and block publishing", guarded, published)
+	}
+	if !cleaned {
+		t.Fatal("guarded push did not remove its incoming file")
+	}
+}
+
 func TestPullRejectsChecksumMismatchAndRemovesTemporaryFile(t *testing.T) {
 	directory := t.TempDir()
 	output := filepath.Join(directory, "demo.context")

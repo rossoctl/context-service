@@ -41,6 +41,11 @@ Sandboxes, and Moca never mounts the Context PVC.
 - A capability succeeds once and expires after five minutes. A failed attempt can retry until it
   expires. Concurrent redemption is rejected. Grant revocation does not cancel an issued capability.
 - Uploads to one PVC run one at a time, and freeze fails while an upload is in progress.
+- A frozen Context also refuses `contextctl ctx sync push` over kubectl. `contextctl` checks
+  `frozenRevision` before it creates the transfer Pod and again right before it moves the PVC's
+  `current` pointer. The server also refuses to publish a revision on a frozen Context. These
+  checks cover `contextctl` only: a principal that can create Pods mounting the PVC can still write
+  to it, so do not give users that permission in Context namespaces.
 - Compressed bundles are limited to 256 MiB. Expanded content is limited to 1 GiB or 90 percent of
   the PVC, whichever is smaller.
 - Export requires the service bearer, a delegated subject, `read` access, and a revision that is
@@ -92,7 +97,29 @@ ServiceAccount with that Secret in `imagePullSecrets` in each namespace and set
 `CS_HELPER_SERVICE_ACCOUNT` to its name. A missing or wrong Secret fails the upload with the
 kubelet's pull error and a hint to set these variables.
 
-## Limits of this prototype
+## Test it on Kind
 
-Capabilities and upload locks live in memory. Run one Context Service replica. A restart invalidates
-outstanding capabilities.
+`make kind-upload-e2e` creates or reuses the quickstart cluster and runs
+[`hack/kind-upload-e2e.sh`](../hack/kind-upload-e2e.sh). The script creates the
+`context-service-control-plane` Secret if it is missing, then uploads a packed bundle, reads it as a
+non-root consumer through a read-only mount, freezes it, and exports it. It also checks that an
+invalid bundle, a reused capability, a new capability after freeze, and a sync push to the frozen
+Context are all rejected. Set `KIND_CLUSTER_NAME` and `CONTEXT_SERVICE_PORT` to use another cluster.
+
+## Limits of this prototype: one replica
+
+Run exactly one Context Service replica (`replicas: 1` in `deploy/context-service.yaml`). Three
+pieces of upload state live in each process's memory:
+
+- **Capability record.** Whether a capability was issued, is in use, or was redeemed. The token's
+  signature is not enough on its own: a replica that did not issue the capability has no record of
+  it and rejects the upload, so uploads behind a load balancer would fail at random.
+- **Per-PVC lock.** It keeps uploads to one PVC one at a time and makes freeze fail during an
+  upload. Across replicas, a freeze could race an upload.
+- **Signing key**, unless it comes from the `context-service-upload-signing` Secret. Replicas
+  with generated keys would reject each other's tokens.
+
+A restart invalidates outstanding capabilities. Clients request a new one, which is cheap because
+capabilities last five minutes. Supporting more replicas means moving the capability record and
+the lock into the Kubernetes API, for example a Lease per PVC and a redemption record on the PVC.
+

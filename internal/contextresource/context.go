@@ -51,7 +51,7 @@ type Resource struct {
 	EffectiveAccess []Permission `json:"effectiveAccess,omitempty"`
 	Consumers       []Consumer   `json:"consumers,omitempty"`
 	StorageUID      string       `json:"-"`
-	FrozenRevision  string       `json:"-"`
+	FrozenRevision  string       `json:"frozenRevision,omitempty"`
 }
 
 type Permission string
