@@ -110,6 +110,49 @@ func TestBackupAttemptPushesWhenTargetChanges(t *testing.T) {
 	}
 }
 
+func TestBackupAttemptRetriesFailedFirstPushToNewTarget(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "contexts")
+	t.Setenv("CS_CONTEXT_HOME", home)
+	store := localContextStore()
+	manifest, err := store.Create("demo", "state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(manifest.Path, "harnesses", "claude", "project")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "session.jsonl"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	original := backupPush
+	defer func() { backupPush = original }()
+	pushes := 0
+	fail := false
+	backupPush = func(context.Context, *client.Client, string, string) error {
+		pushes++
+		if fail {
+			return errors.New("PVC not bound yet")
+		}
+		return nil
+	}
+	s3 := contextbackup.NewConfig("s3://contexts/demo", time.Minute, time.Second)
+	status := backupAttempt(context.Background(), nil, store, "demo", s3, contextbackup.Status{})
+
+	pvc := contextbackup.NewConfig("pvc://context-service/demo-cloud", time.Minute, time.Second)
+	fail = true
+	failed := backupAttempt(context.Background(), nil, store, "demo", pvc, status)
+	if pushes != 2 || failed.LastError == "" || failed.SourceRevision != "" || !failed.LastSuccess.IsZero() {
+		t.Fatalf("failed first push to new target: pushes=%d status=%+v", pushes, failed)
+	}
+	fail = false
+	retried := backupAttempt(context.Background(), nil, store, "demo", pvc, failed)
+	if pushes != 3 || retried.LastError != "" || retried.SourceRevision != status.SourceRevision || retried.Target != pvc.Target {
+		t.Fatalf("retry after failed first push: pushes=%d status=%+v", pushes, retried)
+	}
+}
+
 func TestStatusForTargetDropsOtherTargetsResults(t *testing.T) {
 	old := contextbackup.Status{
 		PID: 42, Running: true, Target: "s3://contexts/demo",

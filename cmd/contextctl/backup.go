@@ -185,6 +185,9 @@ func showBackupStatus(args []string) error {
 		return err
 	}
 	status.Running = processRunning(status.PID)
+	// Show only results for the configured target. Until the worker runs,
+	// the status may still describe the previous one.
+	status = statusForTarget(status, config.Target)
 	if *jsonOutput {
 		value := struct {
 			Name   string               `json:"name"`
