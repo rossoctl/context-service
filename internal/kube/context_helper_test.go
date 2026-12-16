@@ -2,14 +2,17 @@ package kube
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func envMap(values map[string]string) func(string) string {
@@ -199,6 +202,33 @@ func TestWaitForContextHelperPodHonorsCancellation(t *testing.T) {
 	cancel()
 	err := manager.waitForContextHelperPod(ctx, "team1", pod.Name, "context-research")
 	if err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestWaitForContextHelperPodRetriesTransientErrors(t *testing.T) {
+	pod := helperTestPod(nil)
+	client := kubernetesfake.NewSimpleClientset(pod)
+	calls := 0
+	client.PrependReactor("get", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls == 1 {
+			return true, nil, errors.New("connection reset")
+		}
+		running := pod.DeepCopy()
+		running.Status.Phase = corev1.PodRunning
+		return true, running, nil
+	})
+	manager := &Manager{core: client, config: Config{HelperStartTimeout: 5 * time.Second}}
+	if err := manager.waitForContextHelperPod(context.Background(), "team1", pod.Name, "context-research"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitForContextHelperPodStopsWhenPodIsDeleted(t *testing.T) {
+	manager := &Manager{core: kubernetesfake.NewSimpleClientset(), config: Config{HelperStartTimeout: time.Minute}}
+	err := manager.waitForContextHelperPod(context.Background(), "team1", "gone", "context-research")
+	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("error = %v", err)
 	}
 }

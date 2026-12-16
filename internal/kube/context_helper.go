@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
@@ -63,8 +64,13 @@ func (m *Manager) waitForContextHelperPod(ctx context.Context, namespace, podNam
 	var last *corev1.Pod
 	err := wait.PollUntilContextTimeout(ctx, helperPollInterval, timeout, true, func(ctx context.Context) (bool, error) {
 		pod, err := m.core.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
-		if err != nil {
+		if apierrors.IsNotFound(err) {
 			return false, err
+		}
+		if err != nil {
+			// Retry transient API errors. Near the deadline the client rate
+			// limiter also fails here; that must still read as a timeout.
+			return false, nil
 		}
 		last = pod
 		switch pod.Status.Phase {
