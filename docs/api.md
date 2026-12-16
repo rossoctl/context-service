@@ -167,16 +167,20 @@ ordered history without mounting the PVC. See [Context revisions and provenance]
 | Status | Error | Meaning |
 |---|---|---|
 | `400` | `invalid_request` | Malformed or unsupported request |
+| `401` | `unauthorized` | Missing or invalid credential |
 | `404` | `not_found` | Context or snapshot not found |
 | `409` | `already_exists` | Context resources already exist |
 | `409` | `in_use` | Context has declared or active consumers |
 | `501` | `unsupported` | The storage backend cannot perform the requested lifecycle operation |
 | `500` | `internal_error` | Kubernetes or service failure |
 
-The service expects authentication at its ingress gateway. `contextctl` sends `CS_TOKEN` as
-`X-SH-Auth` (and as `Authorization: Bearer` when it is a JWT), the cached [sign-in](sign-in.md)
-token as `Authorization: Bearer`, and `CS_SUBJECT` as `X-Context-Subject`. A production gateway must strip untrusted subject headers
-and inject the authenticated `kind:name` identity. See [Context access and consumers](context-access.md)
+Every `/v1` route except `PUT /v1/uploads/{id}` requires authentication; `/healthz` and
+`/.well-known/jwks.json` are open. The service verifies OIDC bearer JWTs itself and takes the
+subject from the token. `X-Context-Subject` is ignored unless the caller presents the control-plane
+token. `GET /v1/whoami` returns the derived subject. See [Authentication](authentication.md) for
+the trust boundary and configuration. `contextctl` sends `CS_TOKEN` as `X-SH-Auth` (and as
+`Authorization: Bearer` when it is a JWT) and the cached [sign-in](sign-in.md) token as
+`Authorization: Bearer`. See [Context access and consumers](context-access.md)
 for grants, Kubernetes service-account mapping, discovery, and safe deletion.
 
 Artifact publication is a local `contextctl` workflow whose portable bundles use the existing PVC
@@ -195,7 +199,7 @@ POST /v1/namespaces/{namespace}/contexts/{name}/gc?dryRun=true
 GET  /v1/namespaces/{namespace}/contexts/{name}/capabilities
 ```
 
-Lifecycle routes use the same subject header and access rules as contexts. Snapshot creation and
+Lifecycle routes use the same authentication and access rules as contexts. Snapshot creation and
 restore require `write`, clone requires `derive`, inspection requires `read`, and retention or
 garbage collection requires `administer`.
 

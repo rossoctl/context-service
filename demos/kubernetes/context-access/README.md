@@ -1,24 +1,29 @@
 # Context access
 
-Start the Kind environment, then create a private context as its owner:
+Start the Kind environment, then create a private context as its owner. The quickstart issues a
+demo token for each subject used below:
 
 ```sh
 make kind-up
-export CS_STORAGE_CLASS=local-path
-export CS_SUBJECT=user:owner
+eval "$(hack/kind-quickstart.sh env user:owner)"
+contextctl whoami
 contextctl ctx create private --type state
 ```
 
-Give one agent read-only access and another read-write access:
+Give one agent read-only access and another read-write access, then call the API as each agent
+with its own token:
 
 ```sh
 contextctl ctx grant private --subject agent:reader --permissions read,attach
 contextctl ctx grant private --subject agent:writer --permissions read,write,attach
 
-CS_SUBJECT=agent:reader contextctl ctx access private
-CS_SUBJECT=agent:writer contextctl ctx access private
-CS_SUBJECT=agent:outsider contextctl ctx list --backend pvc
+CS_TOKEN=$(hack/kind-quickstart.sh token agent:reader) contextctl ctx access private
+CS_TOKEN=$(hack/kind-quickstart.sh token agent:writer) contextctl ctx access private
+CS_TOKEN=$(hack/kind-quickstart.sh token agent:outsider) contextctl ctx list --backend pvc
 ```
+
+The demo tokens are static and for the Kind quickstart only. See
+[Authentication](../../../docs/authentication.md).
 
 Create a real Pod that mounts the context read-only:
 

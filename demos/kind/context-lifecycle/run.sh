@@ -12,6 +12,7 @@ SNAPSHOTTER_VERSION="v8.6.0"
 kctl() { kubectl --context "$KUBE_CONTEXT" "$@"; }
 cctl() {
   CS_URL="http://127.0.0.1:${HOST_PORT}" CS_NAMESPACE="$NAMESPACE" \
+    CS_TOKEN="$(KIND_CLUSTER_NAME="$CLUSTER_NAME" CONTEXT_SERVICE_PORT="$HOST_PORT" "$ROOT_DIR/hack/kind-quickstart.sh" token)" \
     "$ROOT_DIR/bin/contextctl" "$@"
 }
 

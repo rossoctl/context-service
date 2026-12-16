@@ -8,18 +8,18 @@ discover or read the context until granted access. Listing is filtered, and an u
 lookup returns `404` so it does not reveal the context's existence.
 
 ```sh
-export CS_SUBJECT=user:owner
+eval "$(hack/kind-quickstart.sh env user:owner)"   # Kind; elsewhere, contextctl login
 contextctl ctx create research --type state
 contextctl ctx grant research --subject agent:reader --permissions read,attach
 contextctl ctx grant research --subject agent:writer --permissions read,write,attach
 contextctl ctx grants research
 ```
 
-Set `CS_SUBJECT` to inspect the view available to another identity:
+Use another identity's token to inspect the view available to it:
 
 ```sh
-CS_SUBJECT=agent:reader contextctl ctx list --backend pvc
-CS_SUBJECT=agent:reader contextctl ctx access research
+CS_TOKEN="$(hack/kind-quickstart.sh token agent:reader)" contextctl ctx list --backend pvc
+CS_TOKEN="$(hack/kind-quickstart.sh token agent:reader)" contextctl ctx access research
 ```
 
 `read` permits discovery and metadata access. `write` permits publishing revisions. `attach`
@@ -28,16 +28,19 @@ changing grants or deleting the context. `write`, `attach`, and `derive` grants 
 
 ## Identity boundary
 
-Context Service authorizes the identity in `X-Context-Subject`. The CLI sends `CS_SUBJECT` through
-that header. In production, an authenticating gateway must remove caller-supplied identity headers
-and inject the verified subject. Context Service does not validate bearer tokens itself.
+Context Service authorizes the subject it derives from the caller's verified token. OIDC users
+are `user:<sub>` (or the claim in `CS_OIDC_SUBJECT_CLAIM`). `X-Context-Subject` is honored only
+from the control plane, which delegates the subject it acts for. See
+[Authentication](authentication.md).
 
 An in-cluster service account maps to `service:NAMESPACE/SERVICE_ACCOUNT`. This keeps Kubernetes
 out of the public subject schema while giving the platform a deterministic mapping.
 
-The development fallback is `user:anonymous`. Existing installations should grant their desired
-subjects before requiring non-anonymous access. `service:context-service-admin` is the bootstrap
-administrative identity for platform recovery.
+There is no anonymous fallback. Contexts created before authentication was enforced are owned by
+`user:anonymous`, which no caller can be any more; see
+[Upgrading](authentication.md#upgrading-from-header-based-identity).
+`service:context-service-admin` is the bootstrap administrative identity for platform recovery, and
+no token or delegation can claim it.
 
 ## Consumers and safe deletion
 

@@ -126,6 +126,13 @@ spec:
                   name: context-service-control-plane
                   key: token
                   optional: true
+            # Public /v1 authentication (docs/authentication.md). Set the issuer and the
+            # audience your identity provider puts in access tokens. Without them only the
+            # control plane can call /v1.
+            # - name: CS_OIDC_ISSUER
+            #   value: https://idp.example.com/realms/team
+            # - name: CS_OIDC_AUDIENCE
+            #   value: context-service
             # ES256 key for upload tokens (Secret context-service-upload-signing,
             # key key.pem). Without it a key is generated at startup.
             - name: CS_UPLOAD_SIGNING_KEY_FILE

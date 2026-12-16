@@ -1,7 +1,7 @@
 # Signing in
 
-A Context Service behind a gateway that checks OIDC access tokens needs a token from your
-identity provider. `contextctl login` gets one with the OAuth 2.0 device flow
+Context Service verifies OIDC access tokens and takes your identity from them (see
+[Authentication](authentication.md)), so it needs a token from your identity provider. `contextctl login` gets one with the OAuth 2.0 device flow
 ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)), caches it, and sends it on every request.
 
 ## Sign in
@@ -18,9 +18,11 @@ contextctl login
 browser and the command finishes. On a machine without a browser, use `contextctl login
 --no-browser` and open the URL on any device.
 
-Other commands now authenticate as you:
+Other commands now authenticate as you. `contextctl whoami` shows the subject the service
+derived from your token:
 
 ```sh
+contextctl whoami
 contextctl ctx list
 ```
 
@@ -43,8 +45,8 @@ contextctl logout
 
 The token and device endpoints come from the issuer's `/.well-known/openid-configuration`.
 
-The client must be a public client with the device authorization grant enabled. If the gateway
-checks the token audience, the client must issue tokens for that audience.
+The client must be a public client with the device authorization grant enabled. Its access tokens
+must carry an audience listed in the service's `CS_OIDC_AUDIENCE`.
 
 Providers differ in how they issue the audience and a refresh token:
 
@@ -68,4 +70,6 @@ Providers differ in how they issue the audience and a refresh token:
 - `CS_TOKEN`, when set, is used instead of the cache. Unset it to use your sign-in. It is sent as
   `X-SH-Auth`, and also as `Authorization: Bearer` when it is a JWT. A plain gateway token is not
   sent as Bearer, because a gateway that validates Bearer JWTs would reject it.
+- `CS_SUBJECT` does not change who you are. The service ignores `X-Context-Subject` except from
+  the control plane.
 - `contextctl` never prints tokens.

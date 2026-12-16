@@ -108,7 +108,7 @@ func loginCommand(args []string) error {
 		return err
 	}
 	who := ""
-	if name := tokenClaim(cache.AccessToken, "preferred_username"); name != "" {
+	if name := tokenSubject(cache.AccessToken); name != "" {
 		who = " as " + name
 	}
 	fmt.Printf("Signed in%s. Token cached in %s\n", who, path)
@@ -487,6 +487,15 @@ func tokenClaim(token, claim string) string {
 	claims := jwtClaims(token)
 	value, _ := claims[claim].(string)
 	return value
+}
+
+// tokenSubject names the signed-in user for display. Context Service takes the subject from
+// the verified token itself ("contextctl whoami" shows what it derived).
+func tokenSubject(token string) string {
+	if name := tokenClaim(token, "preferred_username"); name != "" {
+		return name
+	}
+	return tokenClaim(token, "sub")
 }
 
 func tokenExpiry(token string) (time.Time, bool) {
