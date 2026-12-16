@@ -28,6 +28,8 @@ type handler struct {
 	uploads *uploadCapabilities
 	signer  *uploadSigner
 	auth    Authenticator
+	// managed is nil when every namespace is allowed.
+	managed map[string]bool
 }
 
 type Options struct {
@@ -38,6 +40,9 @@ type Options struct {
 	// UploadSigningKey signs upload tokens (ES256). Nil means a key generated at
 	// startup, which a gateway caching the JWKS will not know after a restart.
 	UploadSigningKey *ecdsa.PrivateKey
+	// ManagedNamespaces limits the API to these namespaces. Requests for any
+	// other namespace return 403 namespace_not_managed. Empty allows all.
+	ManagedNamespaces []string
 }
 
 func NewHandler(manager interface {
@@ -56,40 +61,55 @@ func NewHandler(manager interface {
 	if h.auth == nil {
 		h.auth = (*TokenAuthenticator)(nil)
 	}
+	if len(configured.ManagedNamespaces) > 0 {
+		h.managed = map[string]bool{}
+		for _, namespace := range configured.ManagedNamespaces {
+			h.managed[namespace] = true
+		}
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", h.health)
-	mux.HandleFunc("GET /.well-known/jwks.json", h.uploadJWKS)
-	mux.HandleFunc("POST /v1/contexts", h.authenticated(h.createContext))
-	mux.HandleFunc("POST /internal/v1/contexts", h.createTrustedContext)
-	mux.HandleFunc("DELETE /internal/v1/namespaces/{namespace}/contexts/{name}", h.deleteTrustedContext)
-	mux.HandleFunc("GET /v1/whoami", h.authenticated(h.whoami))
-	mux.HandleFunc("GET /v1/storage-classes", h.authenticated(h.listStorageClasses))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts", h.authenticated(h.listContexts))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}", h.authenticated(h.getContext))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/upload-capabilities", h.issueContextUpload)
-	mux.HandleFunc("PUT /v1/uploads/{id}", h.uploadContext)
-	mux.HandleFunc("POST /internal/v1/namespaces/{namespace}/contexts/{name}/freeze", h.freezeContext)
-	mux.HandleFunc("GET /internal/v1/namespaces/{namespace}/contexts/{name}/revisions/{revision}/bundle", h.exportFrozenContext)
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/revisions", h.authenticated(h.listContextRevisions))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/revisions", h.authenticated(h.publishContextRevision))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.authenticated(h.createContextSnapshot))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.authenticated(h.listContextSnapshots))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots/{snapshot}", h.authenticated(h.getContextSnapshot))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/clones", h.authenticated(h.cloneContextSnapshot))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/restore", h.authenticated(h.restoreContextSnapshot))
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/retention", h.authenticated(h.setContextRetention))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/contexts/{name}/gc", h.authenticated(h.garbageCollectContextSnapshots))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/capabilities", h.authenticated(h.contextLifecycleCapabilities))
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/query-index", h.authenticated(h.publishContextQueryIndex))
-	mux.HandleFunc("POST /v1/namespaces/{namespace}/query", h.authenticated(h.queryContexts))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/grants", h.authenticated(h.listContextGrants))
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/grants", h.authenticated(h.setContextGrant))
-	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}/grants", h.authenticated(h.revokeContextGrant))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/consumers", h.authenticated(h.listContextConsumers))
-	mux.HandleFunc("PUT /v1/namespaces/{namespace}/contexts/{name}/consumers", h.authenticated(h.attachContextConsumer))
-	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}/consumers", h.authenticated(h.detachContextConsumer))
-	mux.HandleFunc("GET /v1/namespaces/{namespace}/contexts/{name}/audit", h.authenticated(h.listContextAudit))
-	mux.HandleFunc("DELETE /v1/namespaces/{namespace}/contexts/{name}", h.authenticated(h.deleteContext))
+	// handle checks the managed namespace first; authed authenticates the
+	// caller first, so an anonymous caller cannot probe which namespaces are
+	// managed.
+	handle := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, h.requireManagedNamespace(handler))
+	}
+	authed := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, h.authenticated(h.requireManagedNamespace(handler)))
+	}
+	handle("GET /healthz", h.health)
+	handle("GET /.well-known/jwks.json", h.uploadJWKS)
+	authed("POST /v1/contexts", h.createContext)
+	handle("POST /internal/v1/contexts", h.createTrustedContext)
+	handle("DELETE /internal/v1/namespaces/{namespace}/contexts/{name}", h.deleteTrustedContext)
+	authed("GET /v1/whoami", h.whoami)
+	authed("GET /v1/storage-classes", h.listStorageClasses)
+	authed("GET /v1/namespaces/{namespace}/contexts", h.listContexts)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}", h.getContext)
+	handle("POST /v1/namespaces/{namespace}/contexts/{name}/upload-capabilities", h.issueContextUpload)
+	handle("PUT /v1/uploads/{id}", h.uploadContext)
+	handle("POST /internal/v1/namespaces/{namespace}/contexts/{name}/freeze", h.freezeContext)
+	handle("GET /internal/v1/namespaces/{namespace}/contexts/{name}/revisions/{revision}/bundle", h.exportFrozenContext)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/revisions", h.listContextRevisions)
+	authed("POST /v1/namespaces/{namespace}/contexts/{name}/revisions", h.publishContextRevision)
+	authed("POST /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.createContextSnapshot)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots", h.listContextSnapshots)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/snapshots/{snapshot}", h.getContextSnapshot)
+	authed("POST /v1/namespaces/{namespace}/contexts/{name}/clones", h.cloneContextSnapshot)
+	authed("POST /v1/namespaces/{namespace}/contexts/{name}/restore", h.restoreContextSnapshot)
+	authed("PUT /v1/namespaces/{namespace}/contexts/{name}/retention", h.setContextRetention)
+	authed("POST /v1/namespaces/{namespace}/contexts/{name}/gc", h.garbageCollectContextSnapshots)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/capabilities", h.contextLifecycleCapabilities)
+	authed("PUT /v1/namespaces/{namespace}/contexts/{name}/query-index", h.publishContextQueryIndex)
+	authed("POST /v1/namespaces/{namespace}/query", h.queryContexts)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/grants", h.listContextGrants)
+	authed("PUT /v1/namespaces/{namespace}/contexts/{name}/grants", h.setContextGrant)
+	authed("DELETE /v1/namespaces/{namespace}/contexts/{name}/grants", h.revokeContextGrant)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/consumers", h.listContextConsumers)
+	authed("PUT /v1/namespaces/{namespace}/contexts/{name}/consumers", h.attachContextConsumer)
+	authed("DELETE /v1/namespaces/{namespace}/contexts/{name}/consumers", h.detachContextConsumer)
+	authed("GET /v1/namespaces/{namespace}/contexts/{name}/audit", h.listContextAudit)
+	authed("DELETE /v1/namespaces/{namespace}/contexts/{name}", h.deleteContext)
 	return mux
 }
 
@@ -351,6 +371,10 @@ func (h *handler) createContextAs(w http.ResponseWriter, r *http.Request, subjec
 	}
 	if err := validateContext(request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if !h.namespaceManaged(request.Namespace) {
+		writeNamespaceNotManaged(w, request.Namespace)
 		return
 	}
 	request.Owner = subject
@@ -644,6 +668,26 @@ func writeContextError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 	}
+}
+
+// requireManagedNamespace rejects a route whose {namespace} is not managed,
+// before any Kubernetes call is made.
+func (h *handler) requireManagedNamespace(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if namespace := r.PathValue("namespace"); namespace != "" && !h.namespaceManaged(namespace) {
+			writeNamespaceNotManaged(w, namespace)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *handler) namespaceManaged(namespace string) bool {
+	return h.managed == nil || h.managed[namespace]
+}
+
+func writeNamespaceNotManaged(w http.ResponseWriter, namespace string) {
+	writeError(w, http.StatusForbidden, "namespace_not_managed", fmt.Sprintf("namespace %q is not managed by this Context Service", namespace))
 }
 
 func (h *handler) health(w http.ResponseWriter, _ *http.Request) {

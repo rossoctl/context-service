@@ -28,7 +28,7 @@ Usage: hack/kind-quickstart.sh [up|demo|demo-clean|smoke|env [SUBJECT]|token [SU
   demo    Create example contexts, mount them in a Pod, then show their status.
   demo-clean
           Delete the example resources but keep the Kind cluster.
-  smoke   Verify authentication, storage discovery, and a context PVC lifecycle.
+  smoke   Verify authentication, scoped RBAC, storage discovery, and a context PVC lifecycle.
   env     Print CS_URL and CS_TOKEN exports for a demo subject (default user:demo):
             eval "$(hack/kind-quickstart.sh env)"
   token   Print the demo token for SUBJECT (default user:demo).
@@ -114,6 +114,10 @@ up() {
 
   kubectl_kind apply -f "$ROOT_DIR/deploy/kind/namespace.yaml"
   kubectl_kind apply -f "$ROOT_DIR/deploy/context-service.yaml"
+  kubectl_kind apply -f "$ROOT_DIR/deploy/context-service-admission-policy.yaml"
+  # Remove any cluster-wide grant of the namespaced permissions; apply does not
+  # delete objects that are no longer in the manifest.
+  kubectl_kind delete clusterrolebinding,clusterrole context-service-workspaces --ignore-not-found >/dev/null
   kubectl_kind -n "$NAMESPACE" set image deployment/context-service \
     context-service="$IMAGE"
   ensure_demo_tokens
@@ -251,6 +255,37 @@ EOF
   echo "Clean up with: make kind-demo-clean"
 }
 
+# check_rbac asserts the service account is scoped to its managed namespace.
+check_rbac() {
+  local account="system:serviceaccount:${NAMESPACE}:context-service"
+  local check verb resource namespace want got
+  for check in \
+    "create pods $NAMESPACE yes" "create pods/exec $NAMESPACE yes" "delete persistentvolumeclaims $NAMESPACE yes" \
+    "list storageclasses - yes" \
+    "create pods kube-system no" "create pods/exec default no" "get configmaps kube-system no" \
+    "list persistentvolumeclaims default no" "get secrets $NAMESPACE no"; do
+    read -r verb resource namespace want <<<"$check"
+    if [[ "$namespace" == "-" ]]; then
+      got="$(kubectl_kind auth can-i "$verb" "$resource" --as "$account" 2>/dev/null || true)"
+    else
+      got="$(kubectl_kind auth can-i "$verb" "$resource" -n "$namespace" --as "$account" 2>/dev/null || true)"
+    fi
+    if [[ "$got" != "$want" ]]; then
+      echo "RBAC check failed: can-i $verb $resource in ${namespace} = $got, want $want" >&2
+      exit 1
+    fi
+  done
+
+  # The admission policy rejects Pods that are not helper-shaped.
+  local denial
+  denial="$(kubectl_kind -n "$NAMESPACE" run rbac-probe --image=busybox:1.36 --restart=Never \
+    --as "$account" --dry-run=server -- true 2>&1 || true)"
+  if ! grep -q "context-service-helper-pods" <<<"$denial"; then
+    echo "admission policy did not reject a non-helper Pod: $denial" >&2
+    exit 1
+  fi
+}
+
 smoke() {
   local endpoint="http://127.0.0.1:${HOST_PORT}"
   local context_name="quickstart-$$"
@@ -289,6 +324,8 @@ smoke() {
     echo "local-path StorageClass was not returned: $response" >&2
     exit 1
   fi
+
+  check_rbac
 
   cleanup_smoke() {
     kubectl_kind -n "$NAMESPACE" delete pod "$consumer_name" --ignore-not-found --wait=false >/dev/null 2>&1 || true

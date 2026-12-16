@@ -69,11 +69,12 @@ func main() {
 			ControlPlaneToken: os.Getenv("CS_CONTROL_PLANE_TOKEN"),
 			UploadSigningKey:  signingKey,
 			Authenticator:     authenticator,
+			ManagedNamespaces: config.ManagedNamespaces,
 		}),
 		ReadHeaderTimeout: api.ReadHeaderTimeout,
 	}
 
-	log.Printf("context-service listening on %s (namespace=%s)", addr, config.Namespace)
+	log.Printf("context-service listening on %s (namespace=%s, managed namespaces=%s)", addr, config.Namespace, strings.Join(config.ManagedNamespaces, ","))
 	log.Fatal(server.ListenAndServe())
 }
 

@@ -86,7 +86,10 @@ kubectl -n context-service rollout status deployment/context-service
 ```
 
 Before production, update the namespace and Context Service image in
-[`deploy/context-service.yaml`](../deploy/context-service.yaml).
+[`deploy/context-service.yaml`](../deploy/context-service.yaml). Context Service only manages
+Contexts in its own namespace unless you list more; see
+[Managed namespaces](managed-namespaces.md). To limit it to helper-shaped Pods, also apply
+[`deploy/context-service-admission-policy.yaml`](../deploy/context-service-admission-policy.yaml).
 
 If OpenShift `restricted-v2` rejects UID `65532`, remove `runAsUser` and `runAsGroup` from the
 Deployment so OpenShift can assign them.

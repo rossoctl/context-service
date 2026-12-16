@@ -116,6 +116,7 @@ See the [complete local-to-PVC demo](demos/local/local-to-pvc/) for pull, restor
 - [Memory and knowledge](docs/derived-memory.md) and [query API](docs/context-query.md)
 - [Design and workflows](docs/design.md)
 - [Signing in](docs/sign-in.md)
+- [Managed namespaces and RBAC](docs/managed-namespaces.md)
 - [API reference](docs/api.md)
 - [Moca integration](docs/moca.md)
 - [Vision](VISION.md)

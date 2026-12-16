@@ -1,0 +1,58 @@
+# Optional: lets the context-service ServiceAccount create only helper-shaped
+# Pods, even in a namespace where RBAC allows it to create Pods. Requires
+# Kubernetes 1.30+ (ValidatingAdmissionPolicy v1). It applies to Pods created
+# by system:serviceaccount:context-service:context-service; change that name
+# if you deploy to another namespace. See docs/managed-namespaces.md.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: context-service-helper-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: created-by-context-service
+      expression: request.userInfo.username == "system:serviceaccount:context-service:context-service"
+  validations:
+    - expression: >-
+        has(object.metadata.labels) &&
+        object.metadata.labels[?"app.kubernetes.io/managed-by"].orValue("") == "context-service" &&
+        object.metadata.labels[?"context.rossoctl.io/component"].orValue("") in ["uploader", "exporter"]
+      message: Context Service may only create upload or export helper Pods.
+    - expression: >-
+        has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false
+      message: Helper Pods must not mount a service-account token.
+    - expression: >-
+        !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers) &&
+        size(object.spec.containers) == 1
+      message: Helper Pods run exactly one container.
+    - expression: >-
+        object.spec.containers.all(c, c.image.matches('^([^@]+@)?sha256:[0-9a-f]{64}$'))
+      message: Helper images must be pinned by digest.
+    - expression: >-
+        !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) &&
+        !object.spec.?hostIPC.orValue(false)
+      message: Helper Pods may not use host namespaces.
+    - expression: >-
+        has(object.spec.volumes) && size(object.spec.volumes) == 1 &&
+        object.spec.volumes.all(v, has(v.persistentVolumeClaim))
+      message: Helper Pods mount exactly one PersistentVolumeClaim and nothing else.
+    - expression: >-
+        object.spec.?securityContext.?runAsNonRoot.orValue(false) == true &&
+        object.spec.containers.all(c,
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          !c.?securityContext.?privileged.orValue(false))
+      message: Helper Pods run as non-root without privilege escalation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: context-service-helper-pods
+spec:
+  policyName: context-service-helper-pods
+  validationActions: [Deny]

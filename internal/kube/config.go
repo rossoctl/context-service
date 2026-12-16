@@ -22,10 +22,13 @@ const (
 )
 
 type Config struct {
-	Namespace   string
-	UploadImage string
-	PodName     string
-	RESTConfig  *rest.Config
+	Namespace string
+	// ManagedNamespaces are the only namespaces whose Contexts the API
+	// serves. Context Service is granted Kubernetes access only there.
+	ManagedNamespaces []string
+	UploadImage       string
+	PodName           string
+	RESTConfig        *rest.Config
 
 	// HelperStartTimeout bounds how long an upload or export waits for its
 	// helper Pod to run, including binding the context PVC.
@@ -58,6 +61,10 @@ func LoadConfig() (Config, error) {
 	}
 
 	helper.Namespace = envOr("CS_NAMESPACE", "context-service")
+	helper.ManagedNamespaces, err = parseManagedNamespaces(os.Getenv("CS_MANAGED_NAMESPACES"), helper.Namespace)
+	if err != nil {
+		return Config{}, err
+	}
 	helper.UploadImage = os.Getenv("CS_UPLOAD_IMAGE")
 	helper.PodName = os.Getenv("POD_NAME")
 	helper.RESTConfig = restConfig
@@ -95,6 +102,28 @@ func loadHelperConfig(getenv func(string) string) (Config, error) {
 		config.HelperImagePullSecrets = append(config.HelperImagePullSecrets, name)
 	}
 	return config, nil
+}
+
+// parseManagedNamespaces reads a comma-separated namespace list. An empty
+// list means only the service's own namespace.
+func parseManagedNamespaces(value, fallback string) ([]string, error) {
+	var namespaces []string
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(value, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		if problems := validation.IsDNS1123Label(name); len(problems) > 0 {
+			return nil, fmt.Errorf("CS_MANAGED_NAMESPACES %q: %s", name, strings.Join(problems, "; "))
+		}
+		seen[name] = true
+		namespaces = append(namespaces, name)
+	}
+	if len(namespaces) == 0 {
+		namespaces = []string{fallback}
+	}
+	return namespaces, nil
 }
 
 func envOr(name, fallback string) string {

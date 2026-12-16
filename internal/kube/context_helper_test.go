@@ -232,3 +232,17 @@ func TestWaitForContextHelperPodStopsWhenPodIsDeleted(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestParseManagedNamespaces(t *testing.T) {
+	got, err := parseManagedNamespaces(" team1, team2 ,team1,", "context-service")
+	if err != nil || strings.Join(got, ",") != "team1,team2" {
+		t.Fatalf("namespaces = %q, error = %v", got, err)
+	}
+	got, err = parseManagedNamespaces("", "context-service")
+	if err != nil || strings.Join(got, ",") != "context-service" {
+		t.Fatalf("default namespaces = %q, error = %v", got, err)
+	}
+	if _, err := parseManagedNamespaces("team1,Team_2", "context-service"); err == nil {
+		t.Fatal("expected an invalid namespace error")
+	}
+}
