@@ -35,7 +35,7 @@ func uploadTestPVC(uid, revision, frozen string) *corev1.PersistentVolumeClaim {
 }
 
 func TestBuildContextUploadPodMountsOnlyTheContextPVC(t *testing.T) {
-	pod := buildContextUploadPod("team1", "context-research", types.UID("pvc-uid"), "context-service:test")
+	pod := buildContextUploadPod("team1", "context-research", types.UID("pvc-uid"), helperPodSettings{Image: "context-service:test"})
 	if pod.Namespace != "team1" || pod.Spec.Containers[0].Image != "context-service:test" {
 		t.Fatalf("unexpected upload pod: %#v", pod)
 	}
@@ -66,7 +66,7 @@ func TestBuildContextUploadPodMountsOnlyTheContextPVC(t *testing.T) {
 }
 
 func TestBuildContextExportPodMountsContextReadOnly(t *testing.T) {
-	pod := buildContextExportPod("team1", "context-research", types.UID("pvc-uid"), "context-service:test")
+	pod := buildContextExportPod("team1", "context-research", types.UID("pvc-uid"), helperPodSettings{Image: "context-service:test"})
 	if pod.Labels["context.rossoctl.io/component"] != "exporter" || pod.Spec.Containers[0].Name != "exporter" {
 		t.Fatalf("unexpected export helper identity: %#v", pod)
 	}

@@ -54,6 +54,44 @@ Sandboxes, and Moca never mounts the Context PVC.
 - Helper Pods run as non-root without a service-account token, and they use the image digest of the
   running Context Service, or `CS_UPLOAD_IMAGE`.
 
+## Helper Pods
+
+Uploads and exports run in a short-lived helper Pod in the Context's namespace. The helper uses the
+digest-pinned image of the running Context Service (or `CS_UPLOAD_IMAGE`), runs as non-root, and
+gets no service-account token. These settings on the Context Service Deployment control it:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CS_HELPER_START_TIMEOUT` | `180s` | How long to wait for the helper to run, including binding the Context PVC. Go duration, at most `240s` so it fits the five-minute capability and the helper's 300-second deadline. |
+| `CS_HELPER_IMAGE_PULL_SECRETS` | none | Comma-separated pull Secret names set on the helper Pod. |
+| `CS_HELPER_SERVICE_ACCOUNT` | namespace `default` | ServiceAccount the helper runs as. Its `imagePullSecrets` apply to the helper; its token is never mounted. |
+
+### Slow volume binding
+
+Some storage binds new volumes slowly. IBM Storage Scale with an independent fileset per PVC can
+take 70 to 120 seconds under load. If an upload fails with `context PVC ... is still Pending`, raise
+`CS_HELPER_START_TIMEOUT` or use a storage class that binds faster. Other start failures name their
+cause: the Pod could not be scheduled, or a container is waiting with a reason such as
+`ImagePullBackOff` or `CreateContainerConfigError`. Image pull and container configuration errors
+fail at once instead of waiting for the timeout. The uploader receives only `context upload failed`;
+the cause is in the Context Service log. Export errors return the cause to Moca.
+
+### Private registries
+
+When the Context Service image is in a private registry, the helper needs pull credentials in every
+namespace that holds Contexts. Context Service does not copy Secrets between namespaces, so create
+the Secret in each Context namespace yourself:
+
+```bash
+kubectl -n team1 create secret docker-registry context-service-pull \
+  --docker-server=registry.example.com --docker-username=... --docker-password=...
+```
+
+Then set either `CS_HELPER_IMAGE_PULL_SECRETS=context-service-pull` on the Deployment, or create a
+ServiceAccount with that Secret in `imagePullSecrets` in each namespace and set
+`CS_HELPER_SERVICE_ACCOUNT` to its name. A missing or wrong Secret fails the upload with the
+kubelet's pull error and a hint to set these variables.
+
 ## Limits of this prototype
 
 Capabilities and upload locks live in memory. Run one Context Service replica. A restart invalidates
