@@ -36,9 +36,10 @@ from the control plane, which delegates the subject it acts for. See
 An in-cluster service account maps to `service:NAMESPACE/SERVICE_ACCOUNT`. This keeps Kubernetes
 out of the public subject schema while giving the platform a deterministic mapping.
 
-There is no anonymous fallback. Contexts created before authentication was enforced are owned by
-`user:anonymous`, which no caller can be any more; see
-[Upgrading](authentication.md#upgrading-from-header-based-identity).
+There is no anonymous fallback, and no caller can be `user:anonymous`. A context owned by
+`user:anonymous` is reachable only after a real subject is added to its
+`context.rossoctl.io/access-grants` annotation; see
+[Authentication](authentication.md#deployment-requirements-for-callers).
 `service:context-service-admin` is the bootstrap administrative identity for platform recovery, and
 no token or delegation can claim it.
 

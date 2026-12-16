@@ -188,6 +188,8 @@ const (
 	jwtClockSkew        = time.Minute
 	jwksRefreshInterval = time.Hour
 	jwksMinRefetch      = time.Minute
+	jwksFailureBackoff  = 5 * time.Second
+	jwksFetchTimeout    = 10 * time.Second
 )
 
 type oidcVerifier struct {
@@ -198,11 +200,16 @@ type oidcVerifier struct {
 	client       *http.Client
 	now          func() time.Time
 
+	// mu guards the fields below and is never held during network I/O.
 	mu        sync.Mutex
 	keys      map[string]crypto.PublicKey
-	fetchedAt time.Time
-	triedAt   time.Time
+	fetchedAt time.Time  // last successful fetch
+	triedAt   time.Time  // last fetch attempt
+	lastErr   error      // result of the last attempt
+	inflight  *jwksFetch // the refresh in progress, shared by every caller that needs it
 }
+
+type jwksFetch struct{ done chan struct{} }
 
 func newOIDCVerifier(config AuthConfig, issuer string, audiences []string) (*oidcVerifier, error) {
 	if err := requireSecureURL(issuer); err != nil {
@@ -350,31 +357,71 @@ func decodeSegment(segment string, output any) error {
 	return nil
 }
 
-// key returns the signing key for kid, refreshing the JWKS hourly and on an unknown kid
-// (at most once a minute, so bad tokens cannot hammer the issuer).
+// key returns the signing key for kid. The JWKS is refreshed hourly and on an unknown kid, at
+// most once a minute after a successful fetch (so bad tokens cannot hammer the issuer) and once
+// every few seconds after a failed one. Concurrent callers share one fetch, which runs detached
+// from any request: a caller that gives up only stops waiting for it.
 func (v *oidcVerifier) key(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	now := v.now()
 	key, known := v.lookup(kid)
-	stale := now.Sub(v.fetchedAt) > jwksRefreshInterval
-	if (known && !stale) || now.Sub(v.triedAt) < jwksMinRefetch {
-		if known {
-			return key, nil
-		}
-		return nil, errors.New("unknown signing key")
-	}
-	v.triedAt = now
-	keys, err := v.fetchKeys(ctx)
-	if err != nil {
-		log.Printf("OIDC: refresh signing keys: %v", err)
-	} else {
-		v.keys, v.fetchedAt = keys, now
-	}
-	if key, known = v.lookup(kid); known {
+	fresh := !v.fetchedAt.IsZero() && now.Sub(v.fetchedAt) <= jwksRefreshInterval
+	if known && fresh {
+		v.mu.Unlock()
 		return key, nil
 	}
-	return nil, errors.New("unknown signing key")
+	fetch := v.inflight
+	if fetch == nil && v.mayFetch(now) {
+		fetch = &jwksFetch{done: make(chan struct{})}
+		v.inflight, v.triedAt = fetch, now
+		go v.refresh(fetch)
+	}
+	v.mu.Unlock()
+	if known {
+		return key, nil // stale but still published; the refresh runs in the background
+	}
+	if fetch == nil {
+		return nil, errors.New("unknown signing key")
+	}
+	select {
+	case <-fetch.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	v.mu.Lock()
+	key, known = v.lookup(kid)
+	v.mu.Unlock()
+	if !known {
+		return nil, errors.New("unknown signing key")
+	}
+	return key, nil
+}
+
+func (v *oidcVerifier) mayFetch(now time.Time) bool {
+	if v.triedAt.IsZero() {
+		return true
+	}
+	wait := jwksMinRefetch
+	if v.lastErr != nil {
+		wait = jwksFailureBackoff
+	}
+	return now.Sub(v.triedAt) >= wait
+}
+
+func (v *oidcVerifier) refresh(fetch *jwksFetch) {
+	ctx, cancel := context.WithTimeout(context.Background(), jwksFetchTimeout)
+	keys, err := v.fetchKeys(ctx)
+	cancel()
+	if err != nil {
+		log.Printf("OIDC: refresh signing keys: %v", err)
+	}
+	v.mu.Lock()
+	if err == nil {
+		v.keys, v.fetchedAt = keys, v.now()
+	}
+	v.lastErr, v.inflight = err, nil
+	v.mu.Unlock()
+	close(fetch.done)
 }
 
 // lookup finds kid; an empty kid matches only when the JWKS has exactly one key.

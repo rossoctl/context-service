@@ -66,7 +66,7 @@ contextctl whoami
 With neither OIDC nor demo tokens configured, only the control plane can call `/v1`. The service
 logs which modes are enabled at startup.
 
-## Deployment requirements
+## Network and secrets
 
 - Keep the Service `ClusterIP`. The Kind quickstart patches it to a `NodePort` labeled
   `context.rossoctl.io/demo-only`; do not copy that to a shared cluster.
@@ -77,13 +77,14 @@ logs which modes are enabled at startup.
   The control-plane token is the boundary for trusted routes; the policy limits what a leaked
   token or a compromised Sandbox can reach.
 
-## Upgrading from header-based identity
+## Deployment requirements for callers
 
-Before this change the service trusted `X-Context-Subject` from any caller and fell back to
-`user:anonymous`. After upgrading:
-
-- Contexts created without a subject are owned by `user:anonymous`, which no caller can be any
-  more. To keep one, add a real subject to the PVC's `context.rossoctl.io/access-grants`
-  annotation with `kubectl`, or recreate the context.
-- `CS_SUBJECT` no longer switches identity in `contextctl`; sign in as the user instead.
-- A gateway that injected `X-Context-Subject` must instead pass the bearer token through.
+- A deployment must set `CS_OIDC_ISSUER` and `CS_OIDC_AUDIENCE` for users and agents to reach
+  `/v1`.
+- A gateway in front of the service passes the caller's bearer token through. It does not set
+  `X-Context-Subject`.
+- `contextctl` users sign in with `contextctl login` (or set `CS_TOKEN`); `CS_SUBJECT` does not
+  select an identity.
+- No caller can be `user:anonymous`. A context owned by `user:anonymous` is reachable only after a
+  real subject is added to its PVC's `context.rossoctl.io/access-grants` annotation with
+  `kubectl`.

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +30,8 @@ type testIdP struct {
 	rsaKey   *rsa.PrivateKey
 	ecKey    *ecdsa.PrivateKey
 	jwksHits atomic.Int32
+	// jwksGate, when set, holds each JWKS response until the channel is closed.
+	jwksGate atomic.Pointer[chan struct{}]
 }
 
 func newTestIdP(t *testing.T) *testIdP {
@@ -49,6 +53,9 @@ func newTestIdP(t *testing.T) *testIdP {
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
 		idp.jwksHits.Add(1)
+		if gate := idp.jwksGate.Load(); gate != nil {
+			<-*gate
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{
 			{"kty": "RSA", "kid": "rsa1", "use": "sig", "alg": "RS256", "n": b64(rsaKey.N.Bytes()), "e": b64(big.NewInt(int64(rsaKey.E)).Bytes())},
 			{"kty": "EC", "kid": "ec1", "use": "sig", "alg": "ES256", "crv": "P-256", "x": coordinate(ecKey.X), "y": coordinate(ecKey.Y)},
@@ -332,5 +339,132 @@ func TestDemoTokens(t *testing.T) {
 		if _, err := NewTokenAuthenticator(config); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+// holdJWKS makes the IdP hold JWKS responses until release is called (or the test ends, so a
+// failing test does not hang in server shutdown).
+func holdJWKS(t *testing.T, idp *testIdP) (release func()) {
+	gate := make(chan struct{})
+	idp.jwksGate.Store(&gate)
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	return release
+}
+
+func newTestVerifier(t *testing.T, idp *testIdP) *oidcVerifier {
+	t.Helper()
+	v, err := newOIDCVerifier(AuthConfig{}, idp.server.URL, []string{testAudience})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// A caller that gives up while the JWKS is loading neither fails the shared fetch nor blocks
+// other callers, and the keys it fetched are cached for everyone.
+func TestJWKSFetchSurvivesCancelledCaller(t *testing.T) {
+	idp := newTestIdP(t)
+	release := holdJWKS(t, idp)
+	v := newTestVerifier(t, idp)
+	token := idp.sign(t, "ES256", "ec1", idp.claims("alice"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelled := make(chan error, 1)
+	go func() { _, err := v.verify(ctx, token); cancelled <- err }()
+	for idp.jwksHits.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-cancelled:
+		if err == nil {
+			t.Fatal("cancelled caller succeeded before the keys arrived")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled caller kept waiting for the fetch")
+	}
+
+	// The lock is free while the fetch is still blocked: another caller can enter and wait on it.
+	waiting := make(chan error, 1)
+	go func() { _, err := v.verify(context.Background(), token); waiting <- err }()
+	time.Sleep(20 * time.Millisecond)
+	release()
+	if err := <-waiting; err != nil {
+		t.Fatalf("second caller: %v", err)
+	}
+	if _, err := v.verify(context.Background(), idp.sign(t, "RS256", "rsa1", idp.claims("bob"))); err != nil {
+		t.Fatalf("after fetch: %v", err)
+	}
+	if hits := idp.jwksHits.Load(); hits != 1 {
+		t.Fatalf("JWKS fetched %d times, want 1", hits)
+	}
+}
+
+func TestJWKSFetchIsSharedByConcurrentCallers(t *testing.T) {
+	idp := newTestIdP(t)
+	release := holdJWKS(t, idp)
+	v := newTestVerifier(t, idp)
+	token := idp.sign(t, "RS256", "rsa1", idp.claims("alice"))
+
+	const callers = 20
+	var started, finished sync.WaitGroup
+	errs := make(chan error, callers)
+	for range callers {
+		started.Add(1)
+		finished.Add(1)
+		go func() {
+			defer finished.Done()
+			started.Done()
+			_, err := v.verify(context.Background(), token)
+			errs <- err
+		}()
+	}
+	started.Wait()
+	time.Sleep(20 * time.Millisecond)
+	release()
+	finished.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits := idp.jwksHits.Load(); hits != 1 {
+		t.Fatalf("JWKS fetched %d times by %d callers, want 1", hits, callers)
+	}
+}
+
+// After a failed fetch the verifier retries after a short backoff, not the one-minute limit for
+// unknown key IDs.
+func TestJWKSRetriesSoonAfterFailure(t *testing.T) {
+	idp := newTestIdP(t)
+	v := newTestVerifier(t, idp)
+	now := time.Now()
+	v.now = func() time.Time { return now }
+	token := idp.sign(t, "RS256", "rsa1", idp.claims("alice"))
+
+	healthy := v.jwksURL
+	v.jwksURL = idp.server.URL + "/missing"
+	if _, err := v.verify(context.Background(), token); err == nil {
+		t.Fatal("verify succeeded with no JWKS")
+	}
+	v.jwksURL = healthy
+	if _, err := v.verify(context.Background(), token); err == nil {
+		t.Fatal("refetched inside the failure backoff")
+	}
+	now = now.Add(jwksFailureBackoff)
+	if _, err := v.verify(context.Background(), token); err != nil {
+		t.Fatalf("after backoff: %v", err)
+	}
+	// A successful fetch keeps the one-minute limit for unknown key IDs.
+	hits := idp.jwksHits.Load()
+	now = now.Add(jwksFailureBackoff)
+	if _, err := v.verify(context.Background(), idp.sign(t, "RS256", "unknown", idp.claims("alice"))); err == nil {
+		t.Fatal("unknown kid accepted")
+	}
+	if idp.jwksHits.Load() != hits {
+		t.Fatal("unknown kid refetched inside the one-minute limit")
 	}
 }
