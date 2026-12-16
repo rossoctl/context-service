@@ -10,9 +10,10 @@ metadata:
   name: context-service
   namespace: context-service
 rules:
+  # Read its own Pod to find the image digest for helper Pods.
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -28,14 +29,45 @@ roleRef:
   kind: Role
   name: context-service
 ---
+# Cluster-scoped reads only: storage discovery for context creation and
+# snapshots. Everything namespaced is granted per managed namespace below.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: context-service-workspaces
+  name: context-service-discovery
+rules:
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotclasses"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: context-service-discovery
+subjects:
+  - kind: ServiceAccount
+    name: context-service
+    namespace: context-service
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: context-service-discovery
+---
+# What Context Service needs inside one managed namespace. This ClusterRole is
+# never bound cluster-wide: each managed namespace gets a RoleBinding to it,
+# which grants these rules in that namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: context-service-managed-namespace
 rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["create", "get", "list", "update", "delete"]
+  # Context metadata (grants, consumers, audit).
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["create", "get", "update", "delete"]
@@ -46,20 +78,18 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
-  - apiGroups: ["storage.k8s.io"]
-    resources: ["storageclasses"]
-    verbs: ["get", "list"]
   - apiGroups: ["snapshot.storage.k8s.io"]
     resources: ["volumesnapshots"]
     verbs: ["create", "get", "list", "delete"]
-  - apiGroups: ["snapshot.storage.k8s.io"]
-    resources: ["volumesnapshotclasses"]
-    verbs: ["get", "list"]
 ---
+# One RoleBinding per managed namespace. To manage another namespace, copy
+# this RoleBinding into it and add it to CS_MANAGED_NAMESPACES.
+# See docs/managed-namespaces.md.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
-  name: context-service-workspaces
+  name: context-service-managed-namespace
+  namespace: context-service
 subjects:
   - kind: ServiceAccount
     name: context-service
@@ -67,7 +97,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: context-service-workspaces
+  name: context-service-managed-namespace
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -103,6 +133,11 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # Namespaces this service manages, comma-separated. Each one needs
+            # the context-service-managed-namespace RoleBinding. Unset means
+            # only this Deployment's namespace.
+            # - name: CS_MANAGED_NAMESPACES
+            #   value: context-service,team1
             # POD_NAME lets the service look up its own image digest for
             # upload and export helper pods. Setting CS_UPLOAD_IMAGE instead
             # skips that lookup and uses the given image.

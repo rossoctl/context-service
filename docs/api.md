@@ -169,6 +169,7 @@ ordered history without mounting the PVC. See [Context revisions and provenance]
 | `400` | `invalid_request` | Malformed or unsupported request |
 | `401` | `unauthorized` | Missing or invalid credential |
 | `404` | `not_found` | Context or snapshot not found |
+| `403` | `namespace_not_managed` | The namespace is not in `CS_MANAGED_NAMESPACES`; see [Managed namespaces](managed-namespaces.md) |
 | `409` | `already_exists` | Context resources already exist |
 | `409` | `in_use` | Context has declared or active consumers |
 | `501` | `unsupported` | The storage backend cannot perform the requested lifecycle operation |
