@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -278,6 +279,9 @@ func (h *handler) uploadContext(w http.ResponseWriter, r *http.Request) {
 			errors.Is(err, contextresource.ErrFrozen):
 			writeContextError(w, err)
 		default:
+			// The uploader holds only a capability, so keep cluster details
+			// out of the response and give operators the cause in the log.
+			log.Printf("context upload to %s/%s failed: %v", capability.namespace, capability.context, err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "context upload failed")
 		}
 		return

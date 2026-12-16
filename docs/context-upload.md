@@ -73,7 +73,8 @@ take 70 to 120 seconds under load. If an upload fails with `context PVC ... is s
 `CS_HELPER_START_TIMEOUT` or use a storage class that binds faster. Other start failures name their
 cause: the Pod could not be scheduled, or a container is waiting with a reason such as
 `ImagePullBackOff` or `CreateContainerConfigError`. Image pull and container configuration errors
-fail at once instead of waiting for the timeout.
+fail at once instead of waiting for the timeout. The uploader receives only `context upload failed`;
+the cause is in the Context Service log. Export errors return the cause to Moca.
 
 ### Private registries
 
