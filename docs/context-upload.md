@@ -62,19 +62,34 @@ gets no service-account token. These settings on the Context Service Deployment 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CS_HELPER_START_TIMEOUT` | `180s` | How long to wait for the helper to run, including binding the Context PVC. Go duration, at most `240s` so it fits the five-minute capability and the helper's 300-second deadline. |
+| `CS_HELPER_START_TIMEOUT` | `45s` | How long to wait for the helper to run, including binding the Context PVC. Go duration, at most `240s` so it fits the five-minute capability and the helper's 300-second deadline. The default stays under the 50-second idle timeout of IBM Cloud load balancers; see [Slow volume binding](#slow-volume-binding). |
 | `CS_HELPER_IMAGE_PULL_SECRETS` | none | Comma-separated pull Secret names set on the helper Pod. |
 | `CS_HELPER_SERVICE_ACCOUNT` | namespace `default` | ServiceAccount the helper runs as. Its `imagePullSecrets` apply to the helper; its token is never mounted. |
 
 ### Slow volume binding
 
-Some storage binds new volumes slowly. IBM Storage Scale with an independent fileset per PVC can
-take 70 to 120 seconds under load. If an upload fails with `context PVC ... is still Pending`, raise
-`CS_HELPER_START_TIMEOUT` or use a storage class that binds faster. Other start failures name their
-cause: the Pod could not be scheduled, or a container is waiting with a reason such as
-`ImagePullBackOff` or `CreateContainerConfigError`. Image pull and container configuration errors
-fail at once instead of waiting for the timeout. The uploader receives only `context upload failed`;
-the cause is in the Context Service log. Export errors return the cause to Moca.
+Context Service does not wait for the Context PVC to bind before it creates the helper Pod. With a
+`WaitForFirstConsumer` storage class the PVC binds only once a Pod uses it, so the first upload
+waits for provisioning inside `CS_HELPER_START_TIMEOUT`. IBM Storage Scale (Spectrum Scale) takes
+20 to 35 seconds to bind a new PVC; an independent fileset per PVC can take 70 to 120 seconds under
+load.
+
+The upload request is idle while it waits. The `45s` default stays under the 50-second idle timeout
+of IBM Cloud load balancers and common 60-second proxy timeouts. Raise it only when every load
+balancer and proxy in front of Context Service allows a longer idle request; otherwise the client
+sees a dropped connection instead of an error.
+
+If the wait runs out because the Context PVC is still `Pending` or the helper Pod is not scheduled,
+the upload returns `503 storage_not_ready` with `Retry-After: 10`. The upload capability stays
+valid, so retry the same request with the same capability; provisioning that has started keeps going
+in the meantime. Export returns the same `503 storage_not_ready` to Moca, with the cause in the
+message.
+
+Other start failures name their cause: a container is waiting with a reason such as
+`ImagePullBackOff` or `CreateContainerConfigError`, or the Pod failed. Image pull and container
+configuration errors fail at once instead of waiting for the timeout and return `500`. The uploader
+receives only `context upload failed` or `context storage is not ready yet`; the cause, such as
+`context PVC ... is still Pending`, is in the Context Service log.
 
 ### Private registries
 

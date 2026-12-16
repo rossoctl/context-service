@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -464,5 +465,42 @@ func TestExportFailureAfterFirstByteAbortsResponse(t *testing.T) {
 	}
 	if _, err := io.ReadAll(response.Body); err == nil {
 		t.Fatal("aborted export was read as a complete response")
+	}
+}
+
+func TestContextUploadMapsStorageNotReadyToRetryable503(t *testing.T) {
+	manager := &fakeManager{uploadErr: fmt.Errorf("%w: context helper did not start within 45s: context PVC context-research is still Pending", contextresource.ErrStorageNotReady)}
+	handler := NewHandler(manager, Options{ControlPlaneToken: "moca-secret"})
+	capability := issueUpload(t, handler)
+	upload := httptest.NewRequest(http.MethodPut, capability.UploadURL, bytes.NewBufferString("bundle"))
+	upload.Header.Set("Authorization", "Bearer "+capability.Token)
+	upload.Header.Set("Content-Type", capability.ContentType)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, upload)
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "10" {
+		t.Fatalf("status = %d, Retry-After = %q, body = %s", response.Code, response.Header().Get("Retry-After"), response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "storage_not_ready") || strings.Contains(response.Body.String(), "context-research") {
+		t.Fatalf("body = %s, want storage_not_ready without cluster details", response.Body.String())
+	}
+	manager.uploadErr = nil
+	retry := httptest.NewRequest(http.MethodPut, capability.UploadURL, bytes.NewBufferString("bundle"))
+	retry.Header.Set("Authorization", "Bearer "+capability.Token)
+	retry.Header.Set("Content-Type", capability.ContentType)
+	retryResponse := httptest.NewRecorder()
+	handler.ServeHTTP(retryResponse, retry)
+	if retryResponse.Code != http.StatusCreated {
+		t.Fatalf("retry status = %d, body = %s", retryResponse.Code, retryResponse.Body.String())
+	}
+}
+
+func TestWriteContextErrorMapsStorageNotReady(t *testing.T) {
+	response := httptest.NewRecorder()
+	writeContextError(response, fmt.Errorf("%w: context PVC context-research is still Pending", contextresource.ErrStorageNotReady))
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "10" {
+		t.Fatalf("status = %d, Retry-After = %q", response.Code, response.Header().Get("Retry-After"))
+	}
+	if body := response.Body.String(); !strings.Contains(body, "storage_not_ready") || !strings.Contains(body, "still Pending") {
+		t.Fatalf("body = %s", body)
 	}
 }

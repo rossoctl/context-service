@@ -111,9 +111,11 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             # Upload and export helper Pods. See docs/context-upload.md#helper-pods.
-            # Raise the start timeout for storage that binds slowly (max 240s).
+            # The start timeout stays under the 50s idle timeout of IBM Cloud
+            # load balancers. Raise it (max 240s) only if every load balancer
+            # and proxy in front of Context Service allows a longer idle request.
             - name: CS_HELPER_START_TIMEOUT
-              value: 180s
+              value: 45s
             # For a private registry, name a pull Secret (or a ServiceAccount
             # that carries one) that exists in every context namespace:
             # - name: CS_HELPER_IMAGE_PULL_SECRETS

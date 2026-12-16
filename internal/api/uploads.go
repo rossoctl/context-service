@@ -278,6 +278,12 @@ func (h *handler) uploadContext(w http.ResponseWriter, r *http.Request) {
 			errors.Is(err, contextresource.ErrNotFound),
 			errors.Is(err, contextresource.ErrFrozen):
 			writeContextError(w, err)
+		case errors.Is(err, contextresource.ErrStorageNotReady):
+			// The capability stays valid, so the same request can be retried.
+			// As below, the cause goes to the log, not to the uploader.
+			log.Printf("context upload to %s/%s is waiting for storage: %v", capability.namespace, capability.context, err)
+			w.Header().Set("Retry-After", storageRetryAfter)
+			writeError(w, http.StatusServiceUnavailable, "storage_not_ready", "context storage is not ready yet; retry the upload with the same capability")
 		default:
 			// The uploader holds only a capability, so keep cluster details
 			// out of the response and give operators the cause in the log.

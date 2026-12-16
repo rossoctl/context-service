@@ -611,6 +611,9 @@ func validateContext(request contextresource.CreateRequest) error {
 	return nil
 }
 
+// storageRetryAfter is the Retry-After, in seconds, for storage_not_ready.
+const storageRetryAfter = "10"
+
 func writeContextError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, contextresource.ErrAlreadyExists):
@@ -631,6 +634,9 @@ func writeContextError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, contextresource.ErrUnsupported):
 		writeError(w, http.StatusNotImplemented, "unsupported", err.Error())
+	case errors.Is(err, contextresource.ErrStorageNotReady):
+		w.Header().Set("Retry-After", storageRetryAfter)
+		writeError(w, http.StatusServiceUnavailable, "storage_not_ready", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 	}
