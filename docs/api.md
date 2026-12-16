@@ -125,7 +125,7 @@ delegated subject; a missing Context or denied access returns `404`. See
 |---|---|---|
 | `POST /internal/v1/contexts` | creates; subject is owner | `201` with `contextId`, `name`, `namespace`, `type`, `status` |
 | `POST .../upload-capabilities` | `write` | `201` with `uploadUrl`, `token`, `expiresAt`, `method`, `contentType`, `maxBytes`; `409 context_frozen` if frozen |
-| `PUT /v1/uploads/{id}` | one-time token | `201` with `revision`, `files`, `bytes`, `workspacePath` |
+| `PUT /v1/uploads/{id}` | one-time token | `201` with `revision`, `files`, `bytes`, `workspacePath`; `503 storage_not_ready` with `Retry-After` if storage is not ready (retry with the same token) |
 | `POST .../freeze` `{"revision": "<sha256>"}` | `attach` and `read` | `200` with `frozenRevision`; `409` on a revision mismatch, a different frozen revision, or an upload in progress |
 | `GET .../revisions/{sha256}/bundle` | `read` | `200` `application/vnd.rossoctl.context` stream; `404` unless the revision is current and frozen |
 | `DELETE /internal/v1/namespaces/{namespace}/contexts/{name}` | `administer` | `204` |
@@ -170,6 +170,7 @@ ordered history without mounting the PVC. See [Context revisions and provenance]
 | `404` | `not_found` | Context or snapshot not found |
 | `409` | `already_exists` | Context resources already exist |
 | `409` | `in_use` | Context has declared or active consumers |
+| `503` | `storage_not_ready` | Context storage or the helper Pod is not ready yet; retry after `Retry-After` seconds |
 | `501` | `unsupported` | The storage backend cannot perform the requested lifecycle operation |
 | `500` | `internal_error` | Kubernetes or service failure |
 

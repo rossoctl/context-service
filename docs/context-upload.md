@@ -79,8 +79,9 @@ of IBM Cloud load balancers and common 60-second proxy timeouts. Raise it only w
 balancer and proxy in front of Context Service allows a longer idle request; otherwise the client
 sees a dropped connection instead of an error.
 
-If the wait runs out because the Context PVC is still `Pending` or the helper Pod is not scheduled,
-the upload returns `503 storage_not_ready` with `Retry-After: 10`. The upload capability stays
+If the wait runs out because the Context PVC is still `Pending` or the helper Pod is not scheduled
+(for any reason, including a lack of CPU or memory, since that can also clear on its own), the upload
+returns `503 storage_not_ready` with `Retry-After: 10`. The upload capability stays
 valid, so retry the same request with the same capability; provisioning that has started keeps going
 in the meantime. Export returns the same `503 storage_not_ready` to Moca, with the cause in the
 message.
