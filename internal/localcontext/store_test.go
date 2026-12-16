@@ -249,7 +249,8 @@ func TestClaudeProjectKeyMatchesClaudeCode(t *testing.T) {
 		"/home/me/café/📝notes":                 "-home-me-caf----notes",
 		// Longer than 200 characters: cut to 200, then "-" and a hash. Expected
 		// values come from Claude Code 2.1.336's own function.
-		"/Users/me/" + strings.Repeat("a", 190):                        "-Users-me-" + strings.Repeat("a", 190),
+		"/Users/me/" + strings.Repeat("a", 190): "-Users-me-" + strings.Repeat("a", 190),
+		// 201 characters, and the path\'s hash is negative, so this covers the abs.
 		"/Users/me/" + strings.Repeat("a", 191):                        "-Users-me-" + strings.Repeat("a", 190) + "-yc9sn4",
 		"/Users/me/" + strings.Repeat("a", 185) + "/📝café-notes":       "-Users-me-" + strings.Repeat("a", 185) + "---ca-6hobz8",
 		"/x/" + strings.Repeat("long-directory-name/", 12) + "project": "-x-" + strings.Repeat("long-directory-name-", 9) + "long-directory-na-t6epqn",
@@ -257,6 +258,19 @@ func TestClaudeProjectKeyMatchesClaudeCode(t *testing.T) {
 	for path, want := range cases {
 		if got := ClaudeProjectKey(path); got != want {
 			t.Errorf("ClaudeProjectKey(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+// Claude Code hashes process.cwd(), which never ends in a slash or holds
+// "//". ClaudeProjectKey cleans the path first, so a project given as
+// "dir/" or "a//b" gets the key and hash of the directory itself.
+func TestClaudeProjectKeyHashesTheCleanedPath(t *testing.T) {
+	long := "/Users/me/" + strings.Repeat("a", 191)
+	want := ClaudeProjectKey(long)
+	for _, variant := range []string{long + "/", "/Users//me/" + strings.Repeat("a", 191), long + "/."} {
+		if got := ClaudeProjectKey(variant); got != want {
+			t.Errorf("ClaudeProjectKey(%q) = %q, want %q", variant, got, want)
 		}
 	}
 }
