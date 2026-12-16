@@ -293,8 +293,8 @@ func runBackup(c *client.Client, args []string) error {
 }
 
 func backupAttempt(ctx context.Context, c *client.Client, store *localcontext.Store, name string, config contextbackup.Config, status contextbackup.Status) contextbackup.Status {
-	status.LastAttempt = time.Now().UTC()
 	status = statusForTarget(status, config.Target)
+	status.LastAttempt = time.Now().UTC()
 	revision, err := store.Revision(name)
 	if err == nil && revision.Digest != status.SourceRevision {
 		err = backupPush(ctx, c, name, config.Target)
@@ -322,6 +322,7 @@ func statusForTarget(status contextbackup.Status, target string) contextbackup.S
 		return status
 	}
 	status.Target = target
+	status.LastAttempt = time.Time{}
 	status.LastSuccess = time.Time{}
 	status.SourceRevision = ""
 	status.Files = 0

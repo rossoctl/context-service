@@ -101,7 +101,7 @@ func TestBackupAttemptPushesWhenTargetChanges(t *testing.T) {
 	if len(pushedTo) != 2 || pushedTo[1] != pvc.Target {
 		t.Fatalf("new target got no push for an unchanged revision: pushed=%v", pushedTo)
 	}
-	if switched.Target != pvc.Target || switched.SourceRevision != status.SourceRevision || switched.LastSuccess.IsZero() {
+	if switched.Target != pvc.Target || switched.SourceRevision != status.SourceRevision || switched.LastSuccess.IsZero() || switched.LastAttempt.IsZero() {
 		t.Fatalf("status after switch: %+v", switched)
 	}
 	backupAttempt(context.Background(), nil, store, "demo", pvc, switched)
@@ -156,7 +156,7 @@ func TestBackupAttemptRetriesFailedFirstPushToNewTarget(t *testing.T) {
 func TestStatusForTargetDropsOtherTargetsResults(t *testing.T) {
 	old := contextbackup.Status{
 		PID: 42, Running: true, Target: "s3://contexts/demo",
-		LastSuccess: time.Now(), SourceRevision: "abc", Files: 3, Bytes: 10,
+		LastAttempt: time.Now(), LastSuccess: time.Now(), SourceRevision: "abc", Files: 3, Bytes: 10,
 		LastError: "boom", ConsecutiveFailures: 2,
 	}
 	same := statusForTarget(old, "s3://contexts/demo")

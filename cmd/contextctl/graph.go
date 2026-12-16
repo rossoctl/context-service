@@ -112,6 +112,7 @@ func graphContext(c *client.Client, args []string) error {
 				warnings = append(warnings, fmt.Sprintf("%s backup status unavailable: %v", item.Name, statusErr))
 			}
 			status.Running = processRunning(status.PID)
+			status = statusForTarget(status, config.Target)
 			backups[item.Name] = graphBackup{Config: config, Status: status}
 		}
 	}
