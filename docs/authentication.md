@@ -55,7 +55,7 @@ in `X-SH-Auth`, which is where `contextctl` sends a non-JWT `CS_TOKEN`.
 
 Demo tokens never expire and cannot be revoked short of a restart. Use them only for local
 clusters. The [Kind quickstart](getting-started.md) generates them for `user:demo`, `user:owner`,
-`agent:reader`, `agent:writer`, and `agent:outsider`:
+`user:alice`, `user:bob`, `agent:reader`, `agent:writer`, and `agent:outsider`:
 
 ```sh
 eval "$(hack/kind-quickstart.sh env)"              # user:demo

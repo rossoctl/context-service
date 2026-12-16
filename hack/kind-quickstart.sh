@@ -12,7 +12,7 @@ readonly IMAGE
 readonly NAMESPACE="context-service"
 readonly DEMO_TOKENS_SECRET="context-service-demo-tokens"
 # Static bearer tokens for these subjects are generated once per cluster (demo only).
-readonly DEMO_SUBJECTS=(user:demo user:owner agent:reader agent:writer agent:outsider)
+readonly DEMO_SUBJECTS=(user:demo user:owner user:alice user:bob agent:reader agent:writer agent:outsider)
 readonly DEFAULT_DEMO_SUBJECT="user:demo"
 readonly LOCAL_PATH_VERSION="v0.0.37"
 readonly LOCAL_PATH_MANIFEST="https://raw.githubusercontent.com/rancher/local-path-provisioner/${LOCAL_PATH_VERSION}/deploy/local-path-storage.yaml"
