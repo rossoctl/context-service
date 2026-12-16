@@ -43,8 +43,10 @@ Sandboxes, and Moca never mounts the Context PVC.
 - Uploads to one PVC run one at a time, and freeze fails while an upload is in progress.
 - A frozen Context also refuses `contextctl ctx sync push` over kubectl. `contextctl` checks
   `frozenRevision` before it creates the transfer Pod and again right before it moves the PVC's
-  `current` pointer. The server also refuses to publish a revision on a frozen Context. These
-  checks cover `contextctl` only: a principal that can create Pods mounting the PVC can still write
+  `current` pointer. The server also refuses to publish a revision on a frozen Context. The kubectl
+  path does not take the server's per-PVC upload lock, so a freeze that lands between the second
+  check and the move still lets `current` move, and the publication then fails with
+  `409 context_frozen`. These checks cover `contextctl` only: a principal that can create Pods mounting the PVC can still write
   to it, so do not give users that permission in Context namespaces.
 - Compressed bundles are limited to 256 MiB. Expanded content is limited to 1 GiB or 90 percent of
   the PVC, whichever is smaller.
@@ -106,7 +108,7 @@ non-root consumer through a read-only mount, freezes it, and exports it. It also
 invalid bundle, a reused capability, a new capability after freeze, and a sync push to the frozen
 Context are all rejected. Set `KIND_CLUSTER_NAME` and `CONTEXT_SERVICE_PORT` to use another cluster.
 
-## Limits of this prototype: one replica
+## Replicas
 
 Run exactly one Context Service replica (`replicas: 1` in `deploy/context-service.yaml`). Three
 pieces of upload state live in each process's memory:
@@ -120,6 +122,6 @@ pieces of upload state live in each process's memory:
   with generated keys would reject each other's tokens.
 
 A restart invalidates outstanding capabilities. Clients request a new one, which is cheap because
-capabilities last five minutes. Supporting more replicas means moving the capability record and
-the lock into the Kubernetes API, for example a Lease per PVC and a redemption record on the PVC.
+capabilities last five minutes. Multi-replica support is tracked in
+[issue #95](https://github.com/rossoctl/context-service/issues/95).
 

@@ -108,7 +108,7 @@ metadata:
     app.kubernetes.io/name: context-service
 spec:
   # Upload capabilities and per-PVC upload locks live in memory; keep one replica.
-  # See "Limits of this prototype" in docs/context-upload.md before scaling.
+  # See "Replicas" in docs/context-upload.md before scaling.
   replicas: 1
   selector:
     matchLabels:
