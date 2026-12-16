@@ -391,6 +391,28 @@ func TestContextSyncPushRejectsTypeMismatchBeforeTransfer(t *testing.T) {
 	}
 }
 
+func TestContextSyncPushRefusesFrozenContextBeforeTransfer(t *testing.T) {
+	t.Setenv("CS_CONTEXT_HOME", filepath.Join(t.TempDir(), "contexts"))
+	t.Setenv("PATH", t.TempDir()) // no kubectl: the push must stop before any transfer
+	if err := run([]string{"ctx", "create", "local-workspace", "--type", "workspace", "--backend", "filesystem"}); err != nil {
+		t.Fatal(err)
+	}
+	frozen := strings.Repeat("a", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/namespaces/context-service/contexts/remote-workspace" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"remote-workspace","namespace":"context-service","type":"workspace","status":"ready","storage":{"backend":"pvc","size":"1Gi","accessMode":"ReadWriteOnce","storageClass":"standard"},"attachment":{"kind":"pvc","claimName":"context-remote-workspace"},"currentRevision":"` + frozen + `","frozenRevision":"` + frozen + `"}`))
+	}))
+	defer server.Close()
+
+	err := pushContext(client.New(server.URL, "", server.Client()), []string{"local-workspace", "--remote-name", "remote-workspace"})
+	if err == nil || !strings.Contains(err.Error(), "is frozen at revision "+frozen) {
+		t.Fatalf("push error = %v, want frozen refusal", err)
+	}
+}
+
 func TestContextListIncludesLocalAndKubernetesContexts(t *testing.T) {
 	t.Setenv("CS_CONTEXT_HOME", filepath.Join(t.TempDir(), "contexts"))
 	if err := run([]string{"ctx", "create", "local-demo", "--type", "state", "--backend", "filesystem"}); err != nil {

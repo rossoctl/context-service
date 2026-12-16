@@ -83,6 +83,7 @@ type Kubectl struct {
 	image      string
 	run        commandRunner
 	progress   func(Progress)
+	guard      func(context.Context) error
 }
 
 func NewKubectl(executable, image string) *Kubectl {
@@ -93,6 +94,14 @@ func NewKubectl(executable, image string) *Kubectl {
 
 func (k *Kubectl) SetProgress(progress func(Progress)) {
 	k.progress = progress
+}
+
+// SetPublishGuard registers a check that runs after the bundle is uploaded
+// and verified, right before Push moves the PVC's current pointer. If it
+// returns an error, Push removes the staged bundle and leaves current as it
+// was. contextctl uses it to recheck that the Context has not been frozen.
+func (k *Kubectl) SetPublishGuard(guard func(context.Context) error) {
+	k.guard = guard
 }
 
 func (k *Kubectl) Push(ctx context.Context, namespace, claimName, bundlePath string) error {
@@ -162,6 +171,11 @@ func (k *Kubectl) Push(ctx context.Context, namespace, claimName, bundlePath str
 		}
 		if actual[0] != expected {
 			return fmt.Errorf("remote context bundle checksum mismatch: got %s, want %s", actual[0], expected)
+		}
+		if k.guard != nil {
+			if err := k.guard(ctx); err != nil {
+				return err
+			}
 		}
 		objectPath := remoteObjectPath(expected)
 		command = "set -eu; mv " + incomingPath + " " + objectPath + "; " +

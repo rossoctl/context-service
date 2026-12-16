@@ -1,4 +1,4 @@
-.PHONY: build test clean kind-up kind-demo kind-demo-clean kind-lifecycle-demo kind-lifecycle-demo-clean kind-smoke kind-down
+.PHONY: build test clean kind-up kind-demo kind-demo-clean kind-lifecycle-demo kind-lifecycle-demo-clean kind-smoke kind-upload-e2e kind-down
 
 build:
 	go build -o bin/contextctl ./cmd/contextctl
@@ -27,6 +27,9 @@ kind-lifecycle-demo-clean: build
 
 kind-smoke: build
 	./hack/kind-quickstart.sh smoke
+
+kind-upload-e2e: kind-up
+	./hack/kind-upload-e2e.sh
 
 kind-down:
 	./hack/kind-quickstart.sh down

@@ -763,6 +763,9 @@ func pushContextWithContext(ctx context.Context, c *client.Client, args []string
 	if remote.Attachment.Kind != "pvc" || remote.Attachment.ClaimName == "" {
 		return fmt.Errorf("remote context %s is not backed by a PVC", *remoteName)
 	}
+	if err := refuseFrozenContext(remote); err != nil {
+		return err
+	}
 	localType := local.Type
 	if localType == "history" {
 		localType = "state"
@@ -787,6 +790,18 @@ func pushContextWithContext(ctx context.Context, c *client.Client, args []string
 	}
 	transport := contextsync.NewKubectl(kubectl, *image)
 	transport.SetProgress(newTransferProgress(os.Stderr).Update)
+	// Recheck just before the PVC's current pointer moves: the Context may
+	// have been frozen while the bundle was uploading.
+	transport.SetPublishGuard(func(ctx context.Context) error {
+		latest, err := c.GetContext(ctx, remote.Namespace, *remoteName)
+		if err != nil {
+			return fmt.Errorf("recheck remote context %s: %w", *remoteName, err)
+		}
+		if latest.Attachment.ClaimName != remote.Attachment.ClaimName {
+			return fmt.Errorf("remote context %s storage changed during sync", *remoteName)
+		}
+		return refuseFrozenContext(latest)
+	})
 	if err := transport.Push(ctx, remote.Namespace, remote.Attachment.ClaimName, bundlePath); err != nil {
 		return err
 	}
@@ -812,6 +827,16 @@ func pushContextWithContext(ctx context.Context, c *client.Client, args []string
 	fmt.Printf("Synced %s to pvc/%s in namespace %s\n", name, remote.Attachment.ClaimName, remote.Namespace)
 	fmt.Printf("Files: %d (%s)\n", bundle.Files, formatBytes(bundle.Bytes))
 	return nil
+}
+
+// refuseFrozenContext stops a direct PVC sync from replacing a frozen revision.
+// The server also refuses to publish a revision on a frozen Context; this check
+// runs first so the PVC contents are not touched at all.
+func refuseFrozenContext(remote contextresource.Resource) error {
+	if remote.FrozenRevision == "" {
+		return nil
+	}
+	return fmt.Errorf("remote context %s is frozen at revision %s; sync push would replace it", remote.Name, remote.FrozenRevision)
 }
 
 func pullContext(c *client.Client, args []string) error {
