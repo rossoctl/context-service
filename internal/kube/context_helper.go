@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rossoctl/context-service/internal/contextresource"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,6 +60,8 @@ const helperPollInterval = 500 * time.Millisecond
 // waitForContextHelperPod waits until the helper Pod runs. It fails at once
 // on a container error that cannot recover, and on timeout it reports what
 // held the Pod back: a Pending context PVC, scheduling, or the container.
+// A timeout caused by a Pending PVC or an unscheduled Pod wraps
+// contextresource.ErrStorageNotReady so the caller can retry.
 func (m *Manager) waitForContextHelperPod(ctx context.Context, namespace, podName, claimName string) error {
 	timeout := m.helperStartTimeout()
 	var last *corev1.Pod
@@ -96,8 +99,40 @@ func (m *Manager) waitForContextHelperPod(ctx context.Context, namespace, podNam
 	// The poll context has expired; read the PVC with a fresh, short one.
 	lookupContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pvc, _ := m.core.CoreV1().PersistentVolumeClaims(namespace).Get(lookupContext, claimName, metav1.GetOptions{})
+	pvc, err := m.core.CoreV1().PersistentVolumeClaims(namespace).Get(lookupContext, claimName, metav1.GetOptions{})
+	if err != nil {
+		pvc = nil
+	}
+	if helperBlockedOnStorage(pvc, last) {
+		return fmt.Errorf("%w: context helper did not start within %s: %s", contextresource.ErrStorageNotReady, timeout, describeHelperPod(pvc, last))
+	}
 	return fmt.Errorf("context helper did not start within %s: %s", timeout, describeHelperPod(pvc, last))
+}
+
+// helperBlockedOnStorage reports whether the cause describeHelperPod names
+// is the context PVC still binding or the Pod not yet scheduled. Both can
+// clear on their own, so a retry may succeed; a WaitForFirstConsumer PVC
+// keeps provisioning after the helper Pod is deleted.
+func helperBlockedOnStorage(pvc *corev1.PersistentVolumeClaim, pod *corev1.Pod) bool {
+	if pvc != nil && pvc.Status.Phase == corev1.ClaimPending {
+		return true
+	}
+	if pod == nil || pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		return false
+	}
+	if _, waiting := helperWaitingContainer(pod); waiting != nil {
+		return false
+	}
+	return helperUnscheduled(pod) != nil
+}
+
+func helperUnscheduled(pod *corev1.Pod) *corev1.PodCondition {
+	for i, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse {
+			return &pod.Status.Conditions[i]
+		}
+	}
+	return nil
 }
 
 // describeHelperPod explains why a helper Pod is not running, most specific
@@ -108,7 +143,7 @@ func describeHelperPod(pvc *corev1.PersistentVolumeClaim, pod *corev1.Pod) strin
 		if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
 			class = "storage class " + *pvc.Spec.StorageClassName
 		}
-		return fmt.Sprintf("context PVC %s is still Pending: %s has not bound a volume yet; if this storage binds slowly, raise CS_HELPER_START_TIMEOUT", pvc.Name, class)
+		return fmt.Sprintf("context PVC %s is still Pending: %s has not bound a volume yet; retry, or if this storage always binds slowly, raise CS_HELPER_START_TIMEOUT (keep it under the idle timeout of any load balancer in front of Context Service)", pvc.Name, class)
 	}
 	if pod == nil {
 		return "helper Pod status is unavailable"
@@ -131,10 +166,8 @@ func describeHelperPod(pvc *corev1.PersistentVolumeClaim, pod *corev1.Pod) strin
 	if container, waiting := helperWaitingContainer(pod); waiting != nil {
 		return describeHelperWaiting(pod, container, waiting)
 	}
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse {
-			return fmt.Sprintf("helper Pod is not scheduled: %s: %s", condition.Reason, condition.Message)
-		}
+	if condition := helperUnscheduled(pod); condition != nil {
+		return fmt.Sprintf("helper Pod is not scheduled: %s: %s", condition.Reason, condition.Message)
 	}
 	return fmt.Sprintf("helper Pod is %s", podPhase(pod))
 }

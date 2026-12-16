@@ -17,6 +17,7 @@ var (
 	ErrUploadInProgress = errors.New("context upload is in progress")
 	ErrRevisionConflict = errors.New("context revision does not match")
 	ErrUnsupported      = errors.New("context lifecycle operation is not supported by this storage backend")
+	ErrStorageNotReady  = errors.New("context storage is not ready")
 )
 
 type CreateRequest struct {

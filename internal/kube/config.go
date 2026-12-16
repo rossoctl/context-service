@@ -12,9 +12,13 @@ import (
 )
 
 const (
-	// defaultHelperStartTimeout covers a context PVC that binds slowly, such
-	// as an IBM Storage Scale independent fileset under load (70-120s).
-	defaultHelperStartTimeout = 180 * time.Second
+	// defaultHelperStartTimeout covers a context PVC that binds in 20-35s,
+	// as Spectrum Scale does. The upload request is idle while it waits, so
+	// the default stays under the 50s idle timeout of IBM Cloud load
+	// balancers (and common 60s proxy timeouts): a client gets the retryable
+	// storage_not_ready error instead of a dropped connection. Raise it only
+	// when every hop in front of Context Service allows a longer idle request.
+	defaultHelperStartTimeout = 45 * time.Second
 	// maxHelperStartTimeout keeps the wait inside the five-minute upload
 	// capability and the helper's 300s ActiveDeadlineSeconds, with time left
 	// to stream the bundle.

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rossoctl/context-service/internal/contextresource"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -168,7 +169,7 @@ func TestWaitForContextHelperPodFailsFastOnImagePullBackOff(t *testing.T) {
 	manager := &Manager{core: kubernetesfake.NewSimpleClientset(pod), config: Config{HelperStartTimeout: time.Minute}}
 	started := time.Now()
 	err := manager.waitForContextHelperPod(context.Background(), "team1", pod.Name, "context-research")
-	if err == nil || !strings.Contains(err.Error(), "ImagePullBackOff") || !strings.Contains(err.Error(), "CS_HELPER_IMAGE_PULL_SECRETS") {
+	if err == nil || errors.Is(err, contextresource.ErrStorageNotReady) || !strings.Contains(err.Error(), "ImagePullBackOff") || !strings.Contains(err.Error(), "CS_HELPER_IMAGE_PULL_SECRETS") {
 		t.Fatalf("error = %v", err)
 	}
 	if time.Since(started) > 10*time.Second {
@@ -183,6 +184,35 @@ func TestWaitForContextHelperPodReportsPendingPVCOnTimeout(t *testing.T) {
 	manager := &Manager{core: kubernetesfake.NewSimpleClientset(pvc, pod), config: Config{HelperStartTimeout: time.Second}}
 	err := manager.waitForContextHelperPod(context.Background(), "team1", pod.Name, pvc.Name)
 	if err == nil || !strings.Contains(err.Error(), "did not start within 1s") || !strings.Contains(err.Error(), "still Pending") {
+		t.Fatalf("error = %v", err)
+	}
+	if !errors.Is(err, contextresource.ErrStorageNotReady) {
+		t.Fatalf("a Pending PVC must read as storage not ready: %v", err)
+	}
+}
+
+func TestWaitForContextHelperPodReportsUnscheduledAsStorageNotReady(t *testing.T) {
+	pvc := uploadTestPVC("pvc-uid", "", "")
+	pvc.Status.Phase = corev1.ClaimBound
+	pod := helperTestPod(func(pod *corev1.Pod) {
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "pod has unbound immediate PersistentVolumeClaims"}}
+	})
+	manager := &Manager{core: kubernetesfake.NewSimpleClientset(pvc, pod), config: Config{HelperStartTimeout: time.Second}}
+	err := manager.waitForContextHelperPod(context.Background(), "team1", pod.Name, pvc.Name)
+	if !errors.Is(err, contextresource.ErrStorageNotReady) || !strings.Contains(err.Error(), "unbound immediate PersistentVolumeClaims") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestWaitForContextHelperPodTimeoutWithoutStorageCauseIsNotStorageNotReady(t *testing.T) {
+	pvc := uploadTestPVC("pvc-uid", "", "")
+	pvc.Status.Phase = corev1.ClaimBound
+	pod := helperTestPod(func(pod *corev1.Pod) {
+		pod.Status.ContainerStatuses = waitingStatus("ErrImagePull", "registry unavailable")
+	})
+	manager := &Manager{core: kubernetesfake.NewSimpleClientset(pvc, pod), config: Config{HelperStartTimeout: time.Second}}
+	err := manager.waitForContextHelperPod(context.Background(), "team1", pod.Name, pvc.Name)
+	if err == nil || errors.Is(err, contextresource.ErrStorageNotReady) || !strings.Contains(err.Error(), "ErrImagePull") {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -201,7 +231,7 @@ func TestWaitForContextHelperPodHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := manager.waitForContextHelperPod(ctx, "team1", pod.Name, "context-research")
-	if err == nil || !strings.Contains(err.Error(), "context canceled") {
+	if err == nil || errors.Is(err, contextresource.ErrStorageNotReady) || !strings.Contains(err.Error(), "context canceled") {
 		t.Fatalf("error = %v", err)
 	}
 }
